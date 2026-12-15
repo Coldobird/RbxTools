@@ -416,4 +416,30 @@ mod tests {
         );
         assert_eq!(controls.go_offline().unwrap_err().message(), UNAVAILABLE);
     }
+
+    #[test]
+    fn another_app_on_the_endpoint_is_reported() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = listener.local_addr().unwrap().to_string();
+        thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.read(&mut [0u8; 2048]);
+                let body = r#"{"error":{"message":"File Not Found","code":404}}"#;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        let controls = OfflineSwitch::with_boundaries(
+            Path::new(r"C:\Steam\steam.exe"),
+            endpoint.clone(),
+            Box::new(|| Ok(true)),
+            Box::new(|| Some(0)),
+        );
+        let error = controls.go_offline().unwrap_err();
+        assert!(error.message().contains("Another app is using"), "{error}");
+        assert!(error.message().contains(&endpoint), "{error}");
+    }
 }

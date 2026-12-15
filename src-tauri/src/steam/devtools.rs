@@ -8,6 +8,10 @@ use std::{net::TcpStream, time::Duration};
 pub const UNAVAILABLE: &str =
     "Steam's client controls are unavailable. Restart Steam from RBX Tools once so it starts with fast offline controls.";
 
+/// Shown when another app answers on Steam's DevTools endpoint.
+pub const PORT_TAKEN: &str =
+    "Another app is using {endpoint}, which Steam needs for its fast offline controls. Close that app, then restart Steam from RBX Tools.";
+
 /// A DevTools session in Steam's shared UI context, where its client API lives.
 pub struct DevTools {
     socket: tungstenite::WebSocket<TcpStream>,
@@ -78,14 +82,14 @@ impl DevTools {
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .ok_or_else(|| UNAVAILABLE.to_string())?;
-        pages
+        // Steam lists its pages as an array; anything else is another app on the port.
+        let pages = pages
             .as_array()
-            .and_then(|pages| {
-                pages
-                    .iter()
-                    .find(|page| page["title"] == "SharedJSContext")
-                    .and_then(|page| page["webSocketDebuggerUrl"].as_str())
-            })
+            .ok_or_else(|| PORT_TAKEN.replace("{endpoint}", endpoint))?;
+        pages
+            .iter()
+            .find(|page| page["title"] == "SharedJSContext")
+            .and_then(|page| page["webSocketDebuggerUrl"].as_str())
             .map(str::to_string)
             .ok_or_else(|| "Steam is still starting. Try again in a few seconds.".into())
     }
