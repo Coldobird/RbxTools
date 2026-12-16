@@ -1,9 +1,10 @@
+import type { AddonPage } from "../addons";
 import { RunningActions } from "../domain/RunningActions";
 import { SteamStatus } from "../domain/SteamStatus";
 import type { AvailableUpdate } from "../platform/Desktop";
 import { TestViewFixtures } from "../testview/TestViewFixtures";
 
-export type Page = "library" | "steamy";
+export type Page = "library" | "steamy" | AddonPage;
 export type ModalName = "settings" | "update" | "force";
 /** A restart's progress: Steam closing and starting, its window loading, then loaded. */
 export type RestartPhase = "restarting" | "loading-ui" | "loaded";
