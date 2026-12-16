@@ -1,10 +1,15 @@
+import { AddonCard, type Addon } from "../../addons";
 import type { AppController } from "../../app/AppController";
 import type { SteamToolView } from "../../app/views/SteamToolView";
 import { IconPlus, IconRestart, IconWifi, SteamFriendLogo } from "../components/PixelIcons";
 import { StatusIcon } from "../components/StatusIcon";
 
 /** The tool cards, plus a slot for the next tool. */
-export function ToolLibraryPage({ steamTool, actions }: { steamTool: SteamToolView; actions: Pick<AppController, "showPage"> }) {
+export function ToolLibraryPage({ steamTool, addons = [], actions }: {
+  steamTool: SteamToolView;
+  addons?: readonly Addon[];
+  actions: Pick<AppController, "showPage">;
+}) {
   return (
     <section className="library-page">
       <div className="page-heading">
@@ -32,6 +37,8 @@ export function ToolLibraryPage({ steamTool, actions }: { steamTool: SteamToolVi
             </div>
           </div>
         </button>
+
+        {addons.map(addon => <AddonCard key={addon.page} addon={addon} onOpen={() => actions.showPage(addon.page)} />)}
 
         <div className="empty-slot" aria-hidden="true">
           <div className="slot-icon"><IconPlus size={24} /></div>

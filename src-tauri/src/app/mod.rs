@@ -5,7 +5,7 @@ mod preferences;
 mod service;
 mod steam_control;
 
-use crate::{timings, update};
+use crate::{addons, timings, update};
 use preferences::PreferencesStore;
 use service::AppService;
 use steam_control::LocalSteam;
@@ -36,6 +36,7 @@ pub fn run() {
             }
             let preferences = PreferencesStore::open(&app.path().app_config_dir()?)?;
             app.manage(AppService::new(LocalSteam::new(), preferences));
+            addons::manage(app);
             timings::mark("app.setup.end");
             Ok(())
         })
@@ -46,7 +47,11 @@ pub fn run() {
             commands::restart_steam,
             commands::find_update,
             commands::install_update,
-            commands::log_timing
+            commands::log_timing,
+            addons::fast_send::commands::fast_send_host,
+            addons::fast_send::commands::fast_send_join,
+            addons::fast_send::commands::fast_send_cancel,
+            addons::fast_send::commands::fast_send_status
         ])
         .build(tauri::generate_context!())
         .expect("Unable to start RBX Tools");
@@ -59,6 +64,7 @@ pub fn run() {
         RunEvent::Exit => {
             timings::mark("app.exit");
             app.state::<AppService>().resume_network_on_exit();
+            addons::shutdown(app);
         }
         _ => {}
     });

@@ -40,6 +40,8 @@ export class InkMeter {
 
   async measure(locator: Locator): Promise<InkMeasurement> {
     await expect(locator).toBeVisible();
+    // Cards below the fold are measured once scrolled into the window.
+    await locator.scrollIntoViewIfNeeded();
     const rect = await InkMeter.box(locator);
     const clip = await locator.evaluate(element => {
       const parent = element.parentElement ?? element;

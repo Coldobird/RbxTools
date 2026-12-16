@@ -4,6 +4,7 @@
 //! The executable doubles as two short-lived helpers, dispatched in `main`
 //! before any window opens: the Steam login check and the update installer.
 
+mod addons;
 mod app;
 mod busy_flag;
 mod error;

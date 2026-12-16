@@ -1,4 +1,5 @@
 import type { CSSProperties, DragEvent } from "react";
+import type { Addon } from "../addons";
 import type { AppController } from "../app/AppController";
 import { SettingsView } from "../app/views/SettingsView";
 import { SteamToolView } from "../app/views/SteamToolView";
@@ -20,7 +21,7 @@ import { useTestViewShortcut } from "./testview/useTestViewShortcut";
 import { useAppSession } from "./useAppSession";
 
 /** The application window: sidebar, current page, notices, and dialogs. */
-export function App({ controller }: { controller: AppController }) {
+export function App({ controller, addons = [] }: { controller: AppController; addons?: readonly Addon[] }) {
   const state = useAppSession(controller);
   const panel = useTestViewPanelSettings(controller.testViewControls);
   useTestViewShortcut(controller);
@@ -30,14 +31,16 @@ export function App({ controller }: { controller: AppController }) {
     <div className="app-shell" data-type-size={state.testView ? panel.typeSize : "large"}
       style={state.testView ? selectionStyle(panel) : undefined} onDragStartCapture={preventControlDrag}>
       {state.testView && <TestViewPanel state={state} settings={panel} controls={controller.testViewControls} actions={controller} />}
-      <Sidebar page={state.page} steamTool={steamTool} appVersion={controller.appVersion} actions={controller} />
+      <Sidebar page={state.page} steamTool={steamTool} addons={addons} appVersion={controller.appVersion} actions={controller} />
 
       <div className="workspace">
         <div className="pocket-landscape" aria-hidden="true" />
         <main>
           {state.page === "library"
-            ? <ToolLibraryPage steamTool={steamTool} actions={controller} />
-            : <SteamyFriendsPage steamTool={steamTool} actions={controller} />}
+            ? <ToolLibraryPage steamTool={steamTool} addons={addons} actions={controller} />
+            : state.page === "steamy"
+              ? <SteamyFriendsPage steamTool={steamTool} actions={controller} />
+              : addons.find(addon => addon.page === state.page)?.renderPage(() => controller.showPage("library"))}
         </main>
       </div>
 

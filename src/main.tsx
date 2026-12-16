@@ -7,6 +7,7 @@ import "./styles/pocket-theme.css";
 import "./styles/ui-test-view.css";
 import "./styles/typography.css";
 import "./styles/alignment.css";
+import { createAddons } from "./addons";
 import { AppController } from "./app/AppController";
 import { DesktopBridge } from "./platform/DesktopBridge";
 import { PageVisibility } from "./platform/PageVisibility";
@@ -23,6 +24,7 @@ const testView = new TestViewMode(TestViewMode.requestedBy(window.location.searc
 const desktop = new DesktopBridge(isTauri(), testView, timings);
 timings.sendTo(entry => desktop.logTiming(entry));
 const controller = new AppController({ desktop, testView, timings, visibility: new PageVisibility() });
+const addons = createAddons(() => desktop.isLive);
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
@@ -36,6 +38,6 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         </filter>
       </defs>
     </svg>
-    <App controller={controller} />
+    <App controller={controller} addons={addons} />
   </React.StrictMode>,
 );
