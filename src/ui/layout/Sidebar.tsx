@@ -36,7 +36,7 @@ export function Sidebar({ page, steamTool, addons, appVersion, actions }: {
         </button>
         {addons.map(({ page: addonPage, name, Icon }) => (
           <button key={addonPage} className={navClass(addonPage)} onClick={() => actions.showPage(addonPage)}>
-            <Icon size={17} />
+            <Icon size={20} />
             <span className="nav-tool-name ui-label">{name}</span>
           </button>
         ))}

@@ -37,7 +37,7 @@ for (const scenario of scenarios) {
     report.near(count.center.y, countCenter.y, "navigation numeral vertical");
 
     const navIcons = page.locator(".nav-item > svg, .nav-item > img");
-    // Library, Steamy Friends, and the Fast Send add-on.
+    // Library, Steamy Friends, and the LoadShare add-on.
     await expect(navIcons).toHaveCount(4);
     for (const icon of await navIcons.all()) {
       const ink = await meter.measure(icon);
@@ -48,8 +48,9 @@ for (const scenario of scenarios) {
       report.near(ink.center.y, InkMeter.center(await InkMeter.box(button)).y, `navigation ${iconType} to button center`);
     }
 
-    const tags = page.locator(".tool-tags > span").filter({ has: page.locator(":scope > svg") });
-    await expect(tags).toHaveCount(2);
+    // Two tags on each tool card: Steamy Friends and LoadShare.
+    const tags = page.locator(".tool-tags > span");
+    await expect(tags).toHaveCount(4);
     for (const tag of await tags.all()) {
       const tagIcon = await meter.measure(tag.locator(":scope > svg"));
       const tagText = await meter.measure(tag.locator(".ui-label"));

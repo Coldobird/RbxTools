@@ -1,8 +1,7 @@
-//! One encrypted TCP connection between the two computers. Both sides prove
+//! One encrypted TCP connection between two group members. Both sides prove
 //! they know the code's secret, then every frame is sealed with
 //! ChaCha20-Poly1305 under a key fresh to this connection.
 
-use super::manifest::CHUNK_SIZE;
 use chacha20poly1305::{aead::AeadInPlace, ChaCha20Poly1305, Key, KeyInit, Nonce, Tag};
 use serde::{de::DeserializeOwned, Serialize};
 use sha2::{Digest, Sha256};
@@ -10,36 +9,54 @@ use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
-const MAGIC: &[u8; 8] = b"RBXSEND1";
+const MAGIC: &[u8; 8] = b"RBXSHR03";
 const TAG_SIZE: usize = 16;
-const MAX_FRAME: usize = CHUNK_SIZE as usize + 64 + TAG_SIZE;
+/// Large enough for a chunk and for the manifest of a folder with millions of
+/// files. Frames are read only after the handshake proved the group's secret.
+const MAX_FRAME: usize = 256 << 20;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Links send or ping regularly, so this much silence, or a write stuck
+/// this long, means the other side is gone.
+pub const SILENCE_LIMIT: Duration = Duration::from_secs(60);
 
 pub struct SecureLink {
+    writer: LinkWriter,
+    reader: LinkReader,
+}
+
+/// The sending half of a link. Its frames go one way only, so it can run on
+/// a different thread from the [`LinkReader`] of the same connection.
+pub struct LinkWriter {
     stream: TcpStream,
     cipher: ChaCha20Poly1305,
-    send_prefix: u8,
-    send_counter: u64,
-    recv_counter: u64,
+    prefix: u8,
+    counter: u64,
+}
+
+pub struct LinkReader {
+    stream: TcpStream,
+    cipher: ChaCha20Poly1305,
+    prefix: u8,
+    counter: u64,
 }
 
 impl SecureLink {
     /// The listening side of the handshake.
     pub fn accept(mut stream: TcpStream, secret: &[u8; 16]) -> io::Result<Self> {
         prepare(&stream)?;
-        let host_nonce = random_bytes::<16>();
+        let listener_nonce = random_bytes::<16>();
         let mut hello = MAGIC.to_vec();
-        hello.extend_from_slice(&host_nonce);
+        hello.extend_from_slice(&listener_nonce);
         stream.write_all(&hello)?;
 
         let mut reply = [0u8; 48];
         stream.read_exact(&mut reply)?;
-        let joiner_nonce: [u8; 16] = reply[..16].try_into().unwrap();
-        if reply[16..] != proof(b"join", secret, &host_nonce, &joiner_nonce) {
+        let connector_nonce: [u8; 16] = reply[..16].try_into().unwrap();
+        if reply[16..] != proof(b"join", secret, &listener_nonce, &connector_nonce) {
             return Err(denied());
         }
-        stream.write_all(&proof(b"host", secret, &host_nonce, &joiner_nonce))?;
-        Self::finish(stream, secret, &host_nonce, &joiner_nonce, true)
+        stream.write_all(&proof(b"host", secret, &listener_nonce, &connector_nonce))?;
+        Self::finish(stream, secret, &listener_nonce, &connector_nonce, true)
     }
 
     /// The connecting side of the handshake.
@@ -48,47 +65,66 @@ impl SecureLink {
         let mut hello = [0u8; 24];
         stream.read_exact(&mut hello)?;
         if &hello[..8] != MAGIC {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "That address is not running Fast Send."));
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "That address is not running LoadShare."));
         }
-        let host_nonce: [u8; 16] = hello[8..].try_into().unwrap();
-        let joiner_nonce = random_bytes::<16>();
-        let mut reply = joiner_nonce.to_vec();
-        reply.extend_from_slice(&proof(b"join", secret, &host_nonce, &joiner_nonce));
+        let listener_nonce: [u8; 16] = hello[8..].try_into().unwrap();
+        let connector_nonce = random_bytes::<16>();
+        let mut reply = connector_nonce.to_vec();
+        reply.extend_from_slice(&proof(b"join", secret, &listener_nonce, &connector_nonce));
         stream.write_all(&reply)?;
 
         let mut answer = [0u8; 32];
         stream.read_exact(&mut answer)?;
-        if answer != proof(b"host", secret, &host_nonce, &joiner_nonce) {
+        if answer != proof(b"host", secret, &listener_nonce, &connector_nonce) {
             return Err(denied());
         }
-        Self::finish(stream, secret, &host_nonce, &joiner_nonce, false)
+        Self::finish(stream, secret, &listener_nonce, &connector_nonce, false)
     }
 
-    fn finish(stream: TcpStream, secret: &[u8; 16], host: &[u8; 16], joiner: &[u8; 16], is_host: bool) -> io::Result<Self> {
+    fn finish(stream: TcpStream, secret: &[u8; 16], listener: &[u8; 16], connector: &[u8; 16], is_listener: bool) -> io::Result<Self> {
         stream.set_read_timeout(None)?;
         stream.set_write_timeout(None)?;
-        let key = proof(b"keys", secret, host, joiner);
+        let cipher = ChaCha20Poly1305::new(Key::from_slice(&proof(b"keys", secret, listener, connector)));
+        let (mine, theirs) = if is_listener { (1, 2) } else { (2, 1) };
         Ok(Self {
-            stream,
-            cipher: ChaCha20Poly1305::new(Key::from_slice(&key)),
-            send_prefix: if is_host { 1 } else { 2 },
-            send_counter: 0,
-            recv_counter: 0,
+            reader: LinkReader { stream: stream.try_clone()?, cipher: cipher.clone(), prefix: theirs, counter: 0 },
+            writer: LinkWriter { stream, cipher, prefix: mine, counter: 0 },
         })
     }
 
     pub fn stream(&self) -> &TcpStream {
-        &self.stream
+        &self.writer.stream
     }
 
-    pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
-        self.stream.set_read_timeout(timeout)
+    pub fn send_json<T: Serialize>(&mut self, value: &T) -> io::Result<()> {
+        self.writer.send_json(value)
+    }
+
+    pub fn recv_json<T: DeserializeOwned>(&mut self) -> io::Result<T> {
+        self.reader.recv_json()
+    }
+
+    /// Separates the two directions so one thread can send while another receives.
+    pub fn split(self) -> (LinkWriter, LinkReader) {
+        (self.writer, self.reader)
+    }
+}
+
+impl LinkWriter {
+    /// Ends the connection in both directions.
+    pub fn shutdown(&self) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+    }
+
+    /// Bounds how long a send may wait on a peer that stopped reading.
+    pub fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        self.stream.set_write_timeout(timeout)
     }
 
     /// Seals and sends `frame`. Its contents are overwritten.
     pub fn send(&mut self, frame: &mut [u8]) -> io::Result<()> {
-        let nonce = nonce(self.send_prefix, self.send_counter);
-        self.send_counter += 1;
+        let nonce = nonce(self.prefix, self.counter);
+        self.counter += 1;
         let tag = self
             .cipher
             .encrypt_in_place_detached(&nonce, b"", frame)
@@ -99,6 +135,13 @@ impl SecureLink {
         self.stream.write_all(&tag)
     }
 
+    pub fn send_json<T: Serialize>(&mut self, value: &T) -> io::Result<()> {
+        let mut frame = serde_json::to_vec(value)?;
+        self.send(&mut frame)
+    }
+}
+
+impl LinkReader {
     /// Receives one frame into `frame`, replacing what it held.
     pub fn recv(&mut self, frame: &mut Vec<u8>) -> io::Result<()> {
         let mut header = [0u8; 4];
@@ -111,8 +154,8 @@ impl SecureLink {
         self.stream.read_exact(frame)?;
         let body = length - TAG_SIZE;
         let tag = Tag::clone_from_slice(&frame[body..]);
-        let nonce = nonce(3 - self.send_prefix, self.recv_counter);
-        self.recv_counter += 1;
+        let nonce = nonce(self.prefix, self.counter);
+        self.counter += 1;
         self.cipher
             .decrypt_in_place_detached(&nonce, b"", &mut frame[..body], &tag)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "A frame failed its integrity check."))?;
@@ -120,15 +163,14 @@ impl SecureLink {
         Ok(())
     }
 
-    pub fn send_json<T: Serialize>(&mut self, value: &T) -> io::Result<()> {
-        let mut frame = serde_json::to_vec(value)?;
-        self.send(&mut frame)
-    }
-
     pub fn recv_json<T: DeserializeOwned>(&mut self) -> io::Result<T> {
         let mut frame = Vec::new();
         self.recv(&mut frame)?;
         Ok(serde_json::from_slice(&frame)?)
+    }
+
+    pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        self.stream.set_read_timeout(timeout)
     }
 }
 
@@ -138,13 +180,13 @@ fn prepare(stream: &TcpStream) -> io::Result<()> {
     stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT))
 }
 
-fn proof(label: &[u8], secret: &[u8; 16], host: &[u8; 16], joiner: &[u8; 16]) -> [u8; 32] {
+fn proof(label: &[u8], secret: &[u8; 16], listener: &[u8; 16], connector: &[u8; 16]) -> [u8; 32] {
     Sha256::new()
-        .chain_update(b"rbx-fast-send/")
+        .chain_update(b"rbx-loadshare/3/")
         .chain_update(label)
         .chain_update(secret)
-        .chain_update(host)
-        .chain_update(joiner)
+        .chain_update(listener)
+        .chain_update(connector)
         .finalize()
         .into()
 }
@@ -157,7 +199,7 @@ fn nonce(prefix: u8, counter: u64) -> Nonce {
 }
 
 fn denied() -> io::Error {
-    io::Error::new(io::ErrorKind::PermissionDenied, "The connection code did not match.")
+    io::Error::new(io::ErrorKind::PermissionDenied, "The group code did not match.")
 }
 
 pub fn random_bytes<const N: usize>() -> [u8; N] {
@@ -186,10 +228,21 @@ mod tests {
         let (mut host, mut joiner) = (host.unwrap(), joiner.unwrap());
         joiner.send_json(&vec![1, 2, 3]).unwrap();
         assert_eq!(host.recv_json::<Vec<i32>>().unwrap(), vec![1, 2, 3]);
-        host.send(&mut b"chunk".to_vec()).unwrap();
+        let ((mut writer, _), (_, mut reader)) = (host.split(), joiner.split());
+        writer.send(&mut b"chunk".to_vec()).unwrap();
         let mut frame = Vec::new();
-        joiner.recv(&mut frame).unwrap();
+        reader.recv(&mut frame).unwrap();
         assert_eq!(frame, b"chunk");
+    }
+
+    #[test]
+    fn messages_bigger_than_a_chunk_arrive_whole() {
+        let (host, joiner) = pair([1; 16], [1; 16]);
+        let (mut host, mut joiner) = (host.unwrap(), joiner.unwrap());
+        let manifest = "x".repeat(super::super::manifest::CHUNK_SIZE as usize * 2);
+        let sender = thread::spawn(move || joiner.send_json(&manifest).map(|_| manifest));
+        let received: String = host.recv_json().unwrap();
+        assert_eq!(received, sender.join().unwrap().unwrap());
     }
 
     #[test]

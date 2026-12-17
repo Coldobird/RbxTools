@@ -1,3 +1,5 @@
+import { Fragment } from "react";
+import type { Addon } from "../../addons";
 import type { AppController } from "../../app/AppController";
 import type { SettingsView } from "../../app/views/SettingsView";
 import { ModalHeading } from "../components/ModalFrame";
@@ -5,8 +7,8 @@ import { IconSettings } from "../components/PixelIcons";
 
 type SettingsActions = Pick<AppController, "chooseSteamExecutable" | "updateFromSettings">;
 
-/** Steam location, updates, and the app version. */
-export function SettingsModal({ view, actions }: { view: SettingsView; actions: SettingsActions }) {
+/** Steam location, add-on settings, updates, and the app version. */
+export function SettingsModal({ view, actions, addons }: { view: SettingsView; actions: SettingsActions; addons: readonly Addon[] }) {
   return (
     <>
       <ModalHeading icon={<IconSettings className="accent" size={26} />} title="Settings" />
@@ -19,6 +21,7 @@ export function SettingsModal({ view, actions }: { view: SettingsView; actions: 
           <span className="ui-label">Browse</span>
         </button>
       </div>
+      {addons.map(addon => <Fragment key={addon.page}>{addon.renderSettings?.()}</Fragment>)}
       <div className="setting-row">
         <div>
           <strong>{view.update.settingsTitle}</strong>

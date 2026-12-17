@@ -15,6 +15,9 @@
 
 # Visual direction
 
+- Before building or restyling any screen, read `docs/design-system.md` and follow its colors, type sizes, spacing and component specs. Update that file when you add a new shared value or component.
+- The whole app stays visually consistent. Never give one page or add-on its own type sizes, fonts, weights or control sizes. Change the shared value for the whole app instead.
+- Add-on names carry a very subtle sexual innuendo: deniable, and never explicit in the UI.
 - Keep all new images, logos, and interface icons in the established GBA pixel-art style: square pixels, crisp edges, stepped curves, and the app's burgundy, red, and peach palette.
 - Reuse the shared pixel icon set in `src/ui/components/PixelIcons.tsx` for interface controls and statuses. Avoid mixing in smooth outline icons or photographic assets.
 

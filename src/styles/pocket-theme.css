@@ -64,7 +64,8 @@
    Move labels, not their surrounding controls or neighbouring icons. */
 .ui-label { display: inline-block; min-width: 0; transform: translateY(.1em); }
 .nav-item > .ui-label { white-space: nowrap; }
-.sidebar .steam-friend-logo.small, .sidebar .status-icon svg { width: 19px; height: 19px; }
+.sidebar .steam-friend-logo.small { width: 20px; height: 20px; }
+.sidebar .status-icon svg { width: 19px; height: 19px; }
 .sidebar .nav-item > svg { flex: 0 0 auto; }
 .sidebar-version { color: var(--version-color); }
 .sidebar-version { flex-wrap: wrap; gap: 8px; }
@@ -84,7 +85,7 @@
 .page-heading h1 { font-family: var(--pixel); line-height: 1.6; letter-spacing: -1px; text-shadow: 3px 3px #1b1017; }
 .tool-page-heading { gap: 20px; margin: 6px 0 28px; }
 .tool-page-heading h1 { transform: translateY(.1em); }
-.tool-page-heading .steam-friend-logo { width: 56px; height: 56px; }
+.tool-page-heading .steam-friend-logo { width: 60px; height: 60px; }
 .tool-back {
   color: #ffd0bc;
   background: transparent;
@@ -97,11 +98,11 @@
 .tool-back:hover { background: transparent; }
 .steam-friend-logo {
   --steam-logo-tint: brightness(0) saturate(100%) invert(82%) sepia(26%) saturate(559%) hue-rotate(315deg) brightness(105%) contrast(101%);
-  width: 56px;
-  height: 56px;
+  width: 60px;
+  height: 60px;
   filter: var(--steam-logo-tint) drop-shadow(3px 3px 0 #29151c);
 }
-.steam-friend-logo.small { width: 17px; height: 17px; flex-shrink: 0; filter: var(--steam-logo-tint); }
+.steam-friend-logo.small { width: 20px; height: 20px; flex-shrink: 0; filter: var(--steam-logo-tint); }
 .control-card, .tool-card, .modal {
   border: 3px solid #ce6971;
   border-radius: 0;
@@ -190,7 +191,6 @@ button:disabled { opacity: .62; }
   .brand img { width: 36px; height: 36px; }
   .control-card { padding: 21px; }
   .nav-item { padding-inline: 8px; gap: 6px; }
-  .steam-friend-logo.small { width: 17px; height: 17px; }
 }
 @media (max-width: 760px) {
   :root { --sidebar-width: 232px; }
@@ -199,5 +199,10 @@ button:disabled { opacity: .62; }
   .brand-emblem { flex-basis: 42px; width: 42px; height: 42px; }
   .brand img { width: 32px; height: 32px; }
   .nav-item { gap: 6px; }
-  .steam-friend-logo.small { width: 17px; height: 17px; }
 }
+
+/* 13-grid glyphs (Wi-Fi) stay whole-pixel: 1x in status lines, 2x in wells. */
+.status-icon svg.pixel-grid-13, .sidebar .status-icon svg.pixel-grid-13 { width: 13px; height: 13px; }
+.control-icon svg.pixel-grid-13 { width: 26px; height: 26px; }
+/* The Wi-Fi mark is top-heavy (arcs above a 1px dot); drop it 1px to sit on the status text. */
+.control-status .status-icon.connected svg.pixel-grid-13 { transform: translateY(1px); }

@@ -52,7 +52,7 @@ function NetworkCard({ steamTool, actions }: SteamToolProps) {
   return (
     <section className={`control-card network-card ${paused ? "is-paused" : ""}`}>
       <div className="control-icon">
-        {paused ? <IconWifiOff size={24} /> : <IconWifi size={24} />}
+        {paused ? <IconWifiOff size={26} /> : <IconWifi size={26} />}
       </div>
       <h2>{steamTool.networkHeading}</h2>
       <p>Pause incoming and outgoing traffic for Steam only.</p>

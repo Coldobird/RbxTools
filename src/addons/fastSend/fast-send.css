@@ -1,38 +1,515 @@
-/* Fast Send add-on. Builds on the shared card and button styles. */
-.fast-send-mark { display: grid; place-items: center; width: 56px; height: 56px; color: #ffd0b5; filter: drop-shadow(3px 3px 0 #29151c); }
-.fast-send-page .control-card { min-height: 0; gap: 12px; }
-.fast-send-page .control-card > p { min-height: 0; }
-.fast-send-page .secondary-button, .fast-send-page .primary-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 16px; }
-.fast-send-page .control-status { margin: 0; display: flex; align-items: center; }
-.fast-send-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fast-send-page { overflow-wrap: anywhere; }
 
-.fast-send-switch { display: grid; grid-template-columns: 1fr 1fr; border: 3px solid #c56673; box-shadow: 0 0 0 3px #24121c; }
-.fast-send-switch button { min-height: 42px; color: #f0c7bb; background: #351d28; font-family: var(--pixel); }
-.fast-send-switch button.is-selected { color: #ffe1ca; background: #c75260; }
-.fast-send-switch button:not(:disabled):not(.is-selected):hover { background: #512733; }
-.fast-send-switch button:focus-visible, .fast-send-join input:focus-visible { outline: 3px solid #ffd0b5; outline-offset: 2px; }
-
-.fast-send-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.fast-send-divider { display: flex; align-items: center; gap: 10px; color: #d3a59f; }
-.fast-send-divider::before, .fast-send-divider::after { content: ""; flex: 1; height: 3px; background: #763945; }
-
-.fast-send-join { display: grid; grid-template-columns: 1fr auto; gap: 12px; }
-.fast-send-join input, .fast-send-code code {
-  min-width: 0; min-height: 50px; padding: 0 12px; color: #ffe1ca; background: #351d28;
-  border: 3px solid #c56673; border-radius: 0; box-shadow: inset 3px 3px #24121c;
-  font: inherit; font-size: max(.875rem, 14px);
+.fast-send-mark {
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  color: #ffd0b5;
+  filter: drop-shadow(3px 3px 0 #29151c);
 }
-.fast-send-join input::placeholder { color: #c08f8c; }
 
-.fast-send-progress { margin-top: 20px; }
-.fast-send-progress-head { display: flex; align-items: center; justify-content: space-between; color: #bed79e; }
-.fast-send-progress.is-failed .fast-send-progress-head h2 { color: #ffb19c; }
-.fast-send-code { display: grid; grid-template-columns: 1fr auto; gap: 12px; }
-.fast-send-code code { display: flex; align-items: center; overflow-x: auto; white-space: nowrap; user-select: all; font-family: ui-monospace, Consolas, monospace; font-size: max(.8125rem, 13px); }
-.fast-send-bar { height: 22px; background: #351d28; border: 3px solid #c56673; box-shadow: 0 0 0 3px #24121c; }
-.fast-send-bar span { display: block; height: 100%; background: repeating-linear-gradient(90deg, #bed79e 0 10px, #9fbd7f 10px 12px); transition: width .4s steps(8); }
-.fast-send-stats { display: flex; gap: 20px; color: #ffdac8; }
-.fast-send-stats span:first-child { margin-right: auto; }
-.fast-send-note, .fast-send-error { margin: 0 0 16px; padding: 12px; color: #ffdac8; background: #512733; border: 3px solid #c56673; }
-.fast-send-error { margin: 16px 0 0; border-color: #ffb19c; }
-.fast-send-page .text-button { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; }
+.fast-send-page .control-card {
+  min-width: 0;
+  min-height: 0;
+  padding: 22px;
+  gap: 16px;
+}
+
+.fast-send-page .control-card + .control-card { margin-top: 16px; }
+.fast-send-page p {
+  margin: 0;
+  min-height: 0;
+  max-width: 72ch;
+}
+
+.fast-send-page h2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  /* Filter only the label. The spinner needs its translucent pixels. */
+  filter: none;
+}
+
+.fast-send-page h2 > svg { color: #ffd0b5; }
+.fast-send-page .pixel-icon { flex: none; }
+.fast-send-page .primary-button {
+  width: auto;
+}
+
+.fast-send-page :is(button, input):focus-visible { z-index: 1; }
+
+.fast-send-page .text-button { flex: none; margin: 0; }
+
+/* Saved groups and the create and join forms. */
+.fast-send-group-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fast-send-group-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  background: #512733;
+}
+
+.fast-send-group-list li:has(.fast-send-group-pick:enabled):is(:hover, :focus-within) {
+  background: #713640;
+  box-shadow: inset 0 0 0 2px var(--border);
+}
+
+.fast-send-group-list li:has(.fast-send-group-pick:enabled:active) {
+  background: #88434c;
+  box-shadow: inset 3px 3px #512733;
+}
+
+.fast-send-page .fast-send-group-pick {
+  grid-area: 1 / 1;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 10px 62px 10px 14px;
+  color: #ffe1ca;
+  background: transparent;
+  border: 0;
+  text-align: left;
+}
+
+.fast-send-group-pick > svg { color: #ffd0b5; }
+.fast-send-group-pick:enabled:is(:hover, :focus-visible) { color: #fff0dc; }
+.fast-send-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.fast-send-group-forget {
+  grid-area: 1 / 1;
+  justify-self: end;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  margin-right: 10px;
+  padding: 9px 11px;
+  border: 2px solid #d97b82;
+  background: #a14856;
+  color: #ffe1cc;
+}
+
+.fast-send-group-forget:enabled:hover { background: #563038; }
+
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .fast-send-group-list li:not(:hover, :focus-within) .fast-send-group-forget {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+.fast-send-field { display: grid; gap: 8px; min-width: 0; }
+.fast-send-field label { color: #ffdac8; }
+.fast-send-name-input { width: 160px; }
+.fast-send-hint { color: #f0c7bb; }
+.fast-send-name-setting p.is-wrong,
+.fast-send-hint.is-wrong { color: #ffb5a1; }
+
+.fast-send-form-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+}
+
+.fast-send-page .fast-send-form-close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: #ffcfbc;
+  background: transparent;
+}
+
+.fast-send-form-close:hover { color: #fff1d4; }
+
+
+/* The group bar: which group, how it's going, the ways out. */
+.fast-send-page .fast-send-bar-card { padding: 12px 14px 12px 16px; border-color: #9fbd7f; }
+.fast-send-page .fast-send-bar-card:not(.is-connected) { border-color: var(--muted); }
+.fast-send-page .fast-send-bar-card.is-failed { border-color: #ff9485; }
+.fast-send-group-bar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 14px;
+}
+
+.fast-send-group-actions {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 14px;
+}
+
+/* "Share code" and "Copied" share one cell, so the button keeps its width. */
+.fast-send-page .fast-send-copy { display: inline-grid; }
+.fast-send-copy > span { grid-area: 1 / 1; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.fast-send-copy > span[hidden] { visibility: hidden; }
+
+.fast-send-bar-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  color: #ffd294;
+  background: #351d28;
+}
+
+.is-connecting .fast-send-bar-icon { color: #ffd0bc; }
+.fast-send-bar-text { display: grid; min-width: 0; }
+.fast-send-bar-name { color: #fff0dc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fast-send-bar-state { color: #f0c7bb; }
+.is-connected .fast-send-bar-state { color: #d9efb6; }
+.fast-send-lost {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 2px solid #a8535c;
+  color: #ffdac8;
+}
+
+/* Who's in the group. */
+.fast-send-members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: #f0c7bb;
+}
+
+.fast-send-online,
+.fast-send-offline { display: flex; align-items: center; gap: 8px; color: #d9efb6; }
+.fast-send-offline { color: #f0c7bb; }
+.fast-send-members.is-offline { color: var(--muted); }
+.fast-send-members .is-you { color: #fff0dc; }
+
+.fast-send-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.fast-send-save {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-top: 14px;
+  flex-wrap: wrap;
+  border-top: 2px solid #a8535c;
+  color: #f0c7bb;
+}
+
+.fast-send-save-text { flex: none; }
+/* The folder path opens the folder. Long paths keep their end visible. */
+.fast-send-page .fast-send-folder {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: min(240px, 100%);
+  padding: 4px 8px;
+  color: #ffe1ca;
+  background: #351d28;
+  border: 2px solid var(--border);
+  cursor: pointer;
+}
+
+.fast-send-folder:hover { border-color: #c56673; color: #fff0dc; }
+.fast-send-folder .ui-label {
+  min-width: 0;
+  overflow: hidden;
+  direction: rtl;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Keep the controls in normal flow and give history the remaining height.
+   At extreme zoom, let the whole document scroll instead. */
+@media (min-height: 560px) {
+  main:has(> .fast-send-page.is-connected) { height: 100dvh; }
+
+  .fast-send-page.is-connected {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+
+  .fast-send-page.is-connected > :not(.fast-send-items) { flex: none; }
+  .fast-send-page .fast-send-items {
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scrollbar-gutter: stable;
+    scroll-padding-block: 12px;
+    /* Extend into the page margins for the card shadows and scrollbar. */
+    margin: 12px -19px 0 -4px;
+    padding: 4px 7px 8px 4px;
+  }
+}
+
+/* Keyed cards let the WebView anchor the visible history when new rows arrive. */
+.fast-send-items {
+  display: grid;
+  grid-auto-rows: max-content;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+/* The list scrolls, so an offset outline would be clipped. */
+.fast-send-page .fast-send-items:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+
+.fast-send-items::-webkit-scrollbar { width: 12px; }
+.fast-send-items::-webkit-scrollbar-track { background: #351d28; }
+.fast-send-items::-webkit-scrollbar-thumb {
+  background: #ce6971;
+  border: 2px solid #351d28;
+  box-shadow: inset -2px -2px #994d57, inset 2px 2px #ed9090;
+}
+.fast-send-items::-webkit-scrollbar-thumb:hover { background: #ed9090; }
+
+.fast-send-page .fast-send-empty {
+  max-width: none;
+  padding: 16px;
+  background: #3f212d;
+  color: #f0c7bb;
+  border: 2px dashed #a8535c;
+}
+
+.fast-send-items-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: #f0c7bb;
+}
+
+/* One shared item: green for what you download, peach for your own. */
+.fast-send-page .control-card.fast-send-item {
+  --item-ink: #d9efb6;
+  --item-fill: #bed79e;
+  --item-shade: #9fbd7f;
+  container-type: inline-size;
+  gap: 10px;
+  padding: 14px 18px;
+}
+
+.fast-send-page .control-card.fast-send-item.is-mine {
+  --item-ink: #ffd0b5;
+  --item-fill: #ffb19c;
+  --item-shade: #ce6971;
+}
+
+.fast-send-page .fast-send-item + .fast-send-item { margin-top: 0; }
+.fast-send-item-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* Last, so it stays at the right edge when there's no state beside it. */
+.fast-send-item-action { grid-column: -2; }
+
+/* Raised item keys share the same bevel and pressed state. */
+.fast-send-page .fast-send-toggle {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  color: #351d28;
+  background: var(--face);
+  border: 2px solid #24121c;
+  box-shadow: inset 0 3px var(--light), inset 0 -4px var(--edge), 0 2px #24121c;
+}
+
+.fast-send-toggle.is-pause { --face: #ffb19c; --light: #ffd0b5; --edge: #ce6971; }
+.fast-send-toggle.is-resume { --face: #bed79e; --light: #d9efb6; --edge: #9fbd7f; }
+.fast-send-toggle.is-show { --face: #d6a99f; --light: #f0c7bb; --edge: #bf898a; }
+.fast-send-toggle.is-stop-sharing { --face: #ed7b80; --light: #ed9090; --edge: #a8535c; }
+.fast-send-page .fast-send-toggle:enabled:hover { background: var(--light); border-color: #fff0dc; }
+.fast-send-page .fast-send-toggle:enabled:active { background: var(--face); border-color: #24121c; box-shadow: inset 0 4px var(--edge); }
+
+.fast-send-direction {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  color: #351d28;
+  background: var(--item-fill);
+  box-shadow: inset 0 3px var(--item-ink), inset 0 -3px var(--item-shade), 0 0 0 2px #351d28;
+}
+
+/* Active transfers inherit their direction's bright meter colors. */
+.fast-send-item.is-offered .fast-send-direction {
+  color: var(--item-shade);
+  background: #351d28;
+  box-shadow: 0 0 0 2px #351d28;
+}
+
+.fast-send-direction.is-checking {
+  color: #384031;
+  background: #ffd294;
+  box-shadow: inset 0 0 0 2px var(--item-shade), 0 0 0 2px #351d28;
+}
+
+.fast-send-item:is(.is-pausing, .is-paused) .fast-send-direction {
+  color: #ffd294;
+  background: #384031;
+  box-shadow: inset 0 -4px #f3c08b, 0 0 0 2px #351d28;
+}
+
+.fast-send-item.is-done .fast-send-direction {
+  color: #e2efc7;
+  background: #384031;
+  box-shadow: inset 0 0 0 3px var(--item-fill), 0 0 0 2px #351d28;
+}
+
+.fast-send-item.is-failed .fast-send-direction {
+  color: #ff9485;
+  background: #384031;
+  box-shadow: inset 0 0 0 3px #ff9485, 0 0 0 2px #351d28;
+}
+
+.fast-send-item.is-mine .fast-send-direction.is-idle {
+  color: var(--item-ink);
+  background: #59303a;
+  box-shadow: inset 0 0 0 2px var(--item-shade), 0 0 0 2px #351d28;
+}
+
+.fast-send-item-info { display: grid; min-width: 0; }
+.fast-send-item-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  color: #fff0dc;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fast-send-item-summary { color: #f0c7bb; }
+.fast-send-item-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--item-ink);
+  white-space: nowrap;
+}
+
+.fast-send-item.is-paused .fast-send-item-state { color: #f0c7bb; }
+.fast-send-page .fast-send-item.is-failed { border-color: #ff9485; }
+.fast-send-item.is-failed .fast-send-item-state { color: #ffb5a1; }
+
+.fast-send-meter {
+  height: 20px;
+  background: #351d28;
+  border: 2px solid #c56673;
+  box-shadow: 0 0 0 2px #24121c;
+}
+
+.fast-send-meter span {
+  display: block;
+  height: 100%;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 10px, #351d28 10px 12px),
+    var(--item-fill);
+  box-shadow: inset 0 -3px var(--item-shade);
+}
+
+.fast-send-item:is(.is-paused, .is-failed) .fast-send-meter {
+  --item-ink: #f0c7bb;
+  --item-fill: #d6a99f;
+  --item-shade: #bf898a;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .is-transferring .fast-send-meter span {
+    /* Move a narrow glint one segment at a time, keeping the gaps fixed. */
+    background:
+      repeating-linear-gradient(90deg, transparent 0 10px, #351d28 10px 12px),
+      linear-gradient(90deg, var(--item-ink) 10px, transparent 10px) 0 2px / 96px 4px repeat-x,
+      var(--item-fill);
+    animation: fast-send-flow 2s steps(8) infinite;
+    transition: width .4s steps(8);
+  }
+}
+
+@keyframes fast-send-flow {
+  to { background-position: 0 0, 96px 2px; }
+}
+
+.fast-send-stats {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 16px;
+  color: #f0c7bb;
+}
+
+.fast-send-stats > :only-child { grid-column: 1 / -1; }
+.fast-send-rate {
+  display: flex;
+  justify-content: end;
+  gap: 24px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.fast-send-rate > :first-child { color: #ffe1ca; }
+
+@container (max-width: 520px) {
+  .fast-send-item-head { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .fast-send-item-state { grid-area: 2 / 2; }
+  .fast-send-item-action { grid-area: 1 / 3 / 3; }
+  .fast-send-rate { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+}
+
+.fast-send-advice,
+.fast-send-note,
+.fast-send-error {
+  padding: 16px;
+  color: #ffdac8;
+  background: #512733;
+  border-left: 4px solid #ffb19c;
+}
+
+.fast-send-advice { margin-top: 12px; display: grid; gap: 10px; }
+.fast-send-note { margin: 0 0 16px; }
+.fast-send-error { margin-top: 16px; display: flex; gap: 12px; }
+.fast-send-explanation p { white-space: pre-line; max-width: 76ch; }
+.fast-send-advice-title { color: #ffb19c; }
+.fast-send-lost .fast-send-advice { padding: 12px 0 0; border: 0; border-top: 2px solid var(--border); background: none; }
+
+@media (max-width: 1050px) {
+  .fast-send-page .control-card { gap: 12px; padding: 18px; }
+}
+
+@media (max-height: 780px), (max-width: 1050px) {
+  .fast-send-page .fast-send-bar-card { padding-block: 10px; }
+  .fast-send-page .fast-send-share { padding-block: 14px; gap: 12px; }
+  .fast-send-save { padding-top: 10px; row-gap: 6px; }
+}
+
+@media (max-width: 800px) {
+  .fast-send-group-bar { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .fast-send-group-bar .text-button { grid-column: 2 / -1; justify-self: end; }
+}

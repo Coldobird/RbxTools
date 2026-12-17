@@ -56,4 +56,4 @@ SOFTWARE.
 
 ## Pixel Art Icons
 
-The Steam mark in `assets/steam28.png` is from [Pixel Art Icons by YukiPixels (@yukipixels)](https://github.com/YukiPixels/Pixel-Art-Icons). It is used unmodified, apart from display scaling, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Steam is a trademark of Valve; the icon pack does not grant trademark rights or imply endorsement.
+The Steam mark in `assets/steamy-friends-20.png` is adapted from [Pixel Art Icons by YukiPixels (@yukipixels)](https://github.com/YukiPixels/Pixel-Art-Icons), redrawn on a 20×20 grid, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Steam is a trademark of Valve; the icon pack does not grant trademark rights or imply endorsement.

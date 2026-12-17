@@ -14,6 +14,16 @@ pub struct ManifestFile {
     /// Relative path, folders separated by `/`.
     pub path: String,
     pub size: u64,
+    /// Milliseconds since 1970 when it was last changed, so an edited file
+    /// counts as a different download and isn't served as the shared one.
+    pub modified: u64,
+}
+
+impl ManifestFile {
+    /// Whether the file on this computer still matches this entry.
+    pub fn matches(&self, metadata: &fs::Metadata) -> bool {
+        metadata.len() == self.size && modified_millis(metadata) == self.modified
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -31,22 +41,20 @@ pub struct ChunkPlace {
 }
 
 impl Manifest {
-    /// Lists the chosen files and folders, returning the manifest and each
-    /// file's location on this computer.
-    pub fn scan(paths: &[PathBuf]) -> Result<(Self, Vec<PathBuf>), Error> {
+    /// Lists the file or folder at `path`, returning the manifest, each
+    /// file's location on this computer, and the name it's shared under.
+    pub fn scan(path: &Path) -> Result<(Self, Vec<PathBuf>, String), Error> {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .ok_or_else(|| Error::from(format!("Can't share {}.", path.display())))?;
         let mut files = Vec::new();
         let mut sources = Vec::new();
-        for path in paths {
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .ok_or_else(|| Error::from(format!("Can't send {}.", path.display())))?;
-            collect(path, &name, &mut files, &mut sources)?;
-        }
+        collect(path, &name, &mut files, &mut sources)?;
         if files.is_empty() {
-            return Err("Choose at least one file to send.".into());
+            return Err("That folder has no files to share.".into());
         }
-        Ok((Self { chunk_size: CHUNK_SIZE, files }, sources))
+        Ok((Self { chunk_size: CHUNK_SIZE, files }, sources, name))
     }
 
     pub fn total_bytes(&self) -> u64 {
@@ -73,7 +81,7 @@ impl Manifest {
     /// destination folder.
     pub fn validate(&self) -> Result<(), Error> {
         if self.chunk_size == 0 || self.chunk_size > CHUNK_SIZE {
-            return Err("The other computer uses an incompatible version of Fast Send.".into());
+            return Err("The other computer uses an incompatible version of LoadShare.".into());
         }
         for file in &self.files {
             if safe_relative_path(&file.path).is_none() {
@@ -124,10 +132,14 @@ pub fn safe_relative_path(path: &str) -> Option<PathBuf> {
     (plain && !result.as_os_str().is_empty()).then_some(result)
 }
 
+fn modified_millis(metadata: &fs::Metadata) -> u64 {
+    metadata.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64)
+}
+
 fn collect(path: &Path, name: &str, files: &mut Vec<ManifestFile>, sources: &mut Vec<PathBuf>) -> Result<(), Error> {
     let metadata = fs::metadata(path).map_err(|e| Error::from(format!("Can't read {}: {e}", path.display())))?;
     if metadata.is_file() {
-        files.push(ManifestFile { path: name.to_string(), size: metadata.len() });
+        files.push(ManifestFile { path: name.to_string(), size: metadata.len(), modified: modified_millis(&metadata) });
         sources.push(path.to_path_buf());
     } else if metadata.is_dir() {
         let mut entries: Vec<_> = fs::read_dir(path)?.filter_map(Result::ok).collect();
@@ -147,7 +159,7 @@ mod tests {
     fn manifest(sizes: &[u64]) -> Manifest {
         Manifest {
             chunk_size: 10,
-            files: sizes.iter().enumerate().map(|(i, &size)| ManifestFile { path: format!("f{i}"), size }).collect(),
+            files: sizes.iter().enumerate().map(|(i, &size)| ManifestFile { path: format!("f{i}"), size, modified: 0 }).collect(),
         }
     }
 

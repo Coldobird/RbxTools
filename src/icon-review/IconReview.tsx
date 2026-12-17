@@ -48,8 +48,8 @@ const selected: Item[] = [
 ];
 
 const pending: CandidateRow[] = [
-  { name: "Wi-Fi", usedFor: "Network control / unblocked", icon: <IconWifi size={32} />, choices: [choice("Wi-Fi", "wifi"), choice("Signal", "signal"), choice("Full bars", "cellular-signal-3")] },
-  { name: "Wi-Fi off", usedFor: "Blocked network · matched to 1A", icon: <IconWifiOff size={32} />, choices: [{ name: "Paired Wi-Fi off", asset: "rbx-wifi-off", icon: <IconWifiOff size={32} /> }, choice("Zero bars", "cellular-signal-0"), choice("Power off", "power-off")] },
+  { name: "Wi-Fi", usedFor: "Network control / unblocked", icon: <IconWifi size={26} />, choices: [choice("Wi-Fi", "wifi"), choice("Signal", "signal"), choice("Full bars", "cellular-signal-3")] },
+  { name: "Wi-Fi off", usedFor: "Blocked network · matched to 1A", icon: <IconWifiOff size={26} />, choices: [{ name: "Paired Wi-Fi off", asset: "rbx-wifi-off", icon: <IconWifiOff size={26} /> }, choice("Zero bars", "cellular-signal-0"), choice("Power off", "power-off")] },
   { name: "Back arrow", usedFor: "Back to tool library", icon: <IconBack size={32} />, choices: [choice("Arrow left", "arrow-left"), choice("Chevron left", "chevron-left"), choice("Square chevron", "square-chevron-left")] },
   { name: "IconCheck", usedFor: "Running / ready / success", icon: <IconCheck size={32} />, choices: [choice("IconCheck", "check"), choice("Double check", "check-double"), choice("Checked box", "checkbox-on")] },
   { name: "Alert", usedFor: "Needs attention", icon: <IconAlert size={32} />, choices: [choice("Square alert", "square-alert"), choice("Square alert · sharp", "square-alert-sharp"), choice("Warning diamond", "warning-diamond")] },

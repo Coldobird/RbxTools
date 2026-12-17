@@ -22,6 +22,11 @@
   box-sizing: border-box;
 }
 
+/* Every page keeps room for the scrollbar, so content never shifts between pages. */
+html {
+  scrollbar-gutter: stable;
+}
+
 body {
   margin: 0;
   min-width: 680px;
@@ -30,7 +35,8 @@ body {
 }
 
 button,
-a {
+a,
+input {
   -webkit-tap-highlight-color: transparent;
   outline-offset: 4px;
 }
@@ -49,6 +55,7 @@ button:disabled {
 
 button:focus-visible,
 a:focus-visible,
+input:focus-visible,
 summary:focus-visible {
   outline: 2px solid var(--accent);
 }
@@ -271,7 +278,9 @@ main {
 
 .tools-grid {
   display: grid;
-  grid-template-columns: minmax(340px, 1fr) minmax(260px, 0.82fr);
+  /* Every card, and the empty slot, gets the same width. */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
   gap: 22px;
 }
 
@@ -341,15 +350,23 @@ main {
 }
 
 .steam-friend-logo {
-  width: 64px;
-  height: 64px;
+  width: 60px;
+  height: 60px;
   color: var(--accent);
   filter: drop-shadow(4px 5px 0 #271418);
 }
 
+/* A tool mark drawn with the shared pixel icons matches the Steam logo. */
+.friend-orbit > .pixel-icon {
+  width: 60px;
+  height: 60px;
+  color: #ffd0b5;
+  filter: drop-shadow(4px 5px 0 #271418);
+}
+
 .steam-friend-logo.small {
-  width: 17px;
-  height: 17px;
+  width: 20px;
+  height: 20px;
   filter: none;
 }
 
@@ -401,8 +418,8 @@ main {
 
 .tool-tags {
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px 16px;
+  flex-direction: column;
+  gap: 10px;
   margin-top: 23px;
   padding-top: 16px;
   border-top: 1px solid #503038;
@@ -463,8 +480,8 @@ main {
 }
 
 .tool-page-heading .steam-friend-logo {
-  width: 48px;
-  height: 48px;
+  width: 60px;
+  height: 60px;
 }
 
 .tool-back {
@@ -686,6 +703,26 @@ main {
 .path-label {
   overflow-wrap: anywhere;
 }
+
+/* Text fields: an underline that brightens on hover and thickens while you type,
+   which is their focus look. */
+.text-input {
+  height: 50px;
+  min-width: 0;
+  padding: 0 12px;
+  color: #ffe1ca;
+  background: #512733;
+  border: 0;
+  border-radius: 0;
+  box-shadow: inset 0 -3px #c56673;
+  font: inherit;
+}
+
+.text-input::placeholder { color: #d6a99f; }
+.text-input:hover { box-shadow: inset 0 -3px #ed7b80; }
+.text-input:focus { background: #351d28; box-shadow: inset 0 -5px #ffd0bc; }
+.text-input:focus-visible { outline: none; }
+.text-input[aria-invalid="true"] { box-shadow: inset 0 -5px #ff9485; }
 
 .small-button {
   flex: 0 0 auto;

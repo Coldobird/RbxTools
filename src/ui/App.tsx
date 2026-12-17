@@ -54,7 +54,7 @@ export function App({ controller, addons = [] }: { controller: AppController; ad
           onClose={() => controller.closeModal()}
           ignoreFocusFrom={state.testView ? ".ui-test-panel" : undefined}
         >
-          {state.modal === "settings" ? <SettingsModal view={new SettingsView(state, controller)} actions={controller} />
+          {state.modal === "settings" ? <SettingsModal view={new SettingsView(state, controller)} actions={controller} addons={addons} />
             : state.modal === "update" ? <UpdateModal view={new UpdateView(state)} actions={controller} />
             : <ForceRestartModal networkPaused={steamTool.isNetworkPaused} actions={controller} />}
         </ModalFrame>

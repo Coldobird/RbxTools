@@ -1,25 +1,25 @@
-//! The connection code one person shares with the other: where to connect and
-//! the secret that proves both sides belong to the same transfer.
+//! The group code members paste to join: where the member who sent it
+//! listens, and the group's secret. Anyone with the code can join; there is
+//! no password.
 
+use sha2::{Digest, Sha256};
 use std::net::{Ipv6Addr, SocketAddrV6};
 
-const PREFIX: &str = "rbx1-";
-const LENGTH: usize = 1 + 16 + 2 + 16;
+/// `rbx3` codes open a share group. `rbx1` was the older two-person code.
+const PREFIX: &str = "rbx3-";
+const LENGTH: usize = 16 + 2 + 16;
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-/// A decoded connection code.
+/// A decoded group code.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ConnectCode {
+pub struct GroupCode {
     pub address: SocketAddrV6,
     pub secret: [u8; 16],
-    /// The computer that made the code is the one sending files.
-    pub host_sends: bool,
 }
 
-impl ConnectCode {
+impl GroupCode {
     pub fn encode(&self) -> String {
         let mut bytes = Vec::with_capacity(LENGTH);
-        bytes.push(u8::from(self.host_sends));
         bytes.extend_from_slice(&self.address.ip().octets());
         bytes.extend_from_slice(&self.address.port().to_be_bytes());
         bytes.extend_from_slice(&self.secret);
@@ -29,17 +29,31 @@ impl ConnectCode {
     pub fn decode(text: &str) -> Option<Self> {
         let cleaned: String = text.chars().filter(|c| !c.is_whitespace()).collect();
         let bytes = unbase64url(cleaned.strip_prefix(PREFIX)?)?;
-        if bytes.len() != LENGTH || bytes[0] > 1 {
+        if bytes.len() != LENGTH {
             return None;
         }
-        let ip: [u8; 16] = bytes[1..17].try_into().ok()?;
-        let port = u16::from_be_bytes([bytes[17], bytes[18]]);
+        let ip: [u8; 16] = bytes[..16].try_into().ok()?;
+        let port = u16::from_be_bytes([bytes[16], bytes[17]]);
         Some(Self {
             address: SocketAddrV6::new(Ipv6Addr::from(ip), port, 0, 0),
-            secret: bytes[19..35].try_into().ok()?,
-            host_sends: bytes[0] == 1,
+            secret: bytes[18..].try_into().ok()?,
         })
     }
+
+    /// The group's identity. Every member's code has it, whatever their
+    /// address, so another code updates the saved group instead of adding one.
+    pub fn group_id(&self) -> String {
+        group_id(&self.secret)
+    }
+}
+
+/// The identity of the group with `secret`.
+pub fn group_id(secret: &[u8; 16]) -> String {
+    hex(&Sha256::digest(secret)[..8])
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn base64url(bytes: &[u8]) -> String {
@@ -73,19 +87,25 @@ fn unbase64url(text: &str) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
+    fn code(port: u16) -> GroupCode {
+        GroupCode { address: SocketAddrV6::new("2804:d55:5e12:3c00::1".parse().unwrap(), port, 0, 0), secret: [7; 16] }
+    }
+
     #[test]
     fn a_code_reads_back_as_written() {
-        let code = ConnectCode {
-            address: SocketAddrV6::new("2804:d55:5e12:3c00::1".parse().unwrap(), 47821, 0, 0),
-            secret: [7; 16],
-            host_sends: true,
-        };
-        assert_eq!(ConnectCode::decode(&format!(" {} ", code.encode())), Some(code));
+        // The interface recognizes a whole code by this length.
+        assert_eq!(code(47821).encode().len(), 51);
+        assert_eq!(GroupCode::decode(&format!(" {} ", code(47821).encode())), Some(code(47821)));
+    }
+
+    #[test]
+    fn a_new_address_keeps_the_group() {
+        assert_eq!(code(1).group_id(), code(2).group_id());
     }
 
     #[test]
     fn text_that_is_not_a_code_is_rejected() {
-        assert_eq!(ConnectCode::decode("hello"), None);
-        assert_eq!(ConnectCode::decode("rbx1-AAAA"), None);
+        assert_eq!(GroupCode::decode("hello"), None);
+        assert_eq!(GroupCode::decode("rbx3-AAAA"), None);
     }
 }

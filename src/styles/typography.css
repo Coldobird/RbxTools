@@ -111,6 +111,9 @@
   }
 }
 @supports (width: round(down, 10px, 2px)) {
+  @media (min-width: 1001px) {
+    .tools-grid { grid-template-columns: repeat(2, round(down, calc((100% - 22px) / 2), 2px)); }
+  }
   @media (min-width: 761px) {
     .control-grid { grid-template-columns: repeat(2, round(down, calc((100% - 20px) / 2), 2px)); }
   }

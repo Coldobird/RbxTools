@@ -48,9 +48,19 @@ pub fn run() {
             commands::find_update,
             commands::install_update,
             commands::log_timing,
-            addons::fast_send::commands::fast_send_host,
+            addons::fast_send::commands::fast_send_set_name,
+            addons::fast_send::commands::fast_send_create_group,
             addons::fast_send::commands::fast_send_join,
-            addons::fast_send::commands::fast_send_cancel,
+            addons::fast_send::commands::fast_send_connect,
+            addons::fast_send::commands::fast_send_disconnect,
+            addons::fast_send::commands::fast_send_forget_group,
+            addons::fast_send::commands::fast_send_share,
+            addons::fast_send::commands::fast_send_unshare,
+            addons::fast_send::commands::fast_send_download,
+            addons::fast_send::commands::fast_send_pause,
+            addons::fast_send::commands::fast_send_set_save_folder,
+            addons::fast_send::commands::fast_send_open_save_folder,
+            addons::fast_send::commands::fast_send_show_download,
             addons::fast_send::commands::fast_send_status
         ])
         .build(tauri::generate_context!())
