@@ -4,7 +4,7 @@ import { defaultTestViewPanel, type TestViewPanelSettings } from "../../testview
 import type { AppState, ModalName } from "../AppState";
 import { Store } from "../Store";
 
-export type ToastChoice = "none" | "success" | "error" | "update" | "stacked";
+export type ToastChoice = "none" | "success" | "error" | "restart-error" | "update" | "stacked";
 export type ModalChoice = ModalName | "none";
 export type BusyChoice = "none" | "status" | "restart" | "confirm-startup" | "loaded" | "network" | "check-update" | "install-update";
 export type UpdateChoice = "available" | "current" | "error";
@@ -46,7 +46,7 @@ export class TestViewControls {
   get toast(): ToastChoice {
     const { error, notice } = this.state;
     if (error && notice) return "stacked";
-    if (error) return "error";
+    if (error) return error.offersSteamRestart ? "restart-error" : "error";
     if (notice) return notice.offersUpdate ? "update" : "success";
     return "none";
   }
@@ -56,7 +56,9 @@ export class TestViewControls {
     const withUpdate = choice === "update" || choice === "stacked";
     const { update } = TestViewFixtures;
     this.host.simulate({
-      error: withError ? "Steam could not reconnect. Check your connection and try again." : null,
+      error: withError ? { message: "Steam could not reconnect. Check your connection and try again.", offersSteamRestart: false }
+        : choice === "restart-error" ? { message: TestViewFixtures.restartError, offersSteamRestart: true }
+        : null,
       notice: withUpdate ? { message: `RBX Tools v${update.version} is available.`, offersUpdate: true }
         : choice === "success" ? { message: "Steam network access is restored.", offersUpdate: false }
         : null,

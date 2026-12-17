@@ -1,7 +1,7 @@
 /** Mirrors the backend's `ErrorKind`. */
-export type DesktopErrorKind = "failed" | "busy" | "steam-still-running";
+export type DesktopErrorKind = "failed" | "busy" | "steam-still-running" | "needs-steam-restart";
 
-const kinds: readonly DesktopErrorKind[] = ["failed", "busy", "steam-still-running"];
+const kinds: readonly DesktopErrorKind[] = ["failed", "busy", "steam-still-running", "needs-steam-restart"];
 
 /** A failed desktop call: a kind to react to, and a message for the user. */
 export class DesktopError extends Error {

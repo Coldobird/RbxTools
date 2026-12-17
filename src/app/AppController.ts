@@ -6,7 +6,7 @@ import type { ActionHost, ActionScripts } from "./actions/ActionScripts";
 import { LiveActions } from "./actions/LiveActions";
 import { SimulatedActions } from "./actions/SimulatedActions";
 import type { AppEnvironment } from "./AppEnvironment";
-import { initialAppState, type AppState, type ModalName, type Page, type UpdateState } from "./AppState";
+import { initialAppState, type AppState, type ErrorNotice, type ModalName, type Page, type UpdateState } from "./AppState";
 import { ErrorToast } from "./ErrorToast";
 import { StartupUpdate } from "./live/StartupUpdate";
 import { StatusMonitor } from "./live/StatusMonitor";
@@ -79,7 +79,7 @@ export class AppController {
       statusGeneration: () => this.statusGeneration,
       updateStatus: change => this.updateStatus(change),
       statusSettled: () => this.store.update({ loading: false }),
-      reportStatusError: message => this.showError(message),
+      reportStatusError: message => this.showError({ message, offersSteamRestart: false }),
     });
     this.updates = new UpdateWatcher(this.environment.desktop, {
       updateChecked: (available, startup) => this.updateChecked(available, startup),
@@ -223,7 +223,7 @@ export class AppController {
     }
     // Update errors appear in Settings or the update dialog instead of a toast.
     const shownElsewhere = name === "check-update" || (name === "install-update" && this.state.modal !== null);
-    if (!shownElsewhere) this.showError(error.message);
+    if (!shownElsewhere) this.showError({ message: error.message, offersSteamRestart: error.kind === "needs-steam-restart" });
   }
 
   private async recordingUpdateErrors(work: () => Promise<void>): Promise<void> {
@@ -254,9 +254,9 @@ export class AppController {
   }
 
   /** Shows an error toast, or clears it; a repeated message keeps its original timer. */
-  private showError(message: string | null): void {
-    if (message === this.state.error) return;
-    this.errorToast.show(message, { stays: this.state.testView });
+  private showError(error: ErrorNotice | null): void {
+    if (error?.message === this.state.error?.message && error?.offersSteamRestart === this.state.error?.offersSteamRestart) return;
+    this.errorToast.show(error, { stays: this.state.testView });
   }
 
   /** The narrow access the action scripts get. */

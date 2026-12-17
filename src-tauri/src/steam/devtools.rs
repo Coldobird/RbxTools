@@ -24,9 +24,9 @@ impl DevTools {
         let url = Self::shared_context_url(endpoint)?;
         // Only ever talk to the loopback endpoint that was asked for.
         if !url.starts_with(&format!("ws://{endpoint}/")) {
-            return Err(UNAVAILABLE.into());
+            return Err(unavailable());
         }
-        let stream = TcpStream::connect(endpoint).map_err(|_| UNAVAILABLE.to_string())?;
+        let stream = TcpStream::connect(endpoint).map_err(|_| unavailable())?;
         stream.set_read_timeout(Some(Duration::from_secs(5)))?;
         let (socket, _) = tungstenite::client(url, stream).map_err(control_failed)?;
         Ok(Self { socket, next_id: 0 })
@@ -81,7 +81,7 @@ impl DevTools {
             .and_then(|response| response.text())
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
-            .ok_or_else(|| UNAVAILABLE.to_string())?;
+            .ok_or_else(unavailable)?;
         // Steam lists its pages as an array; anything else is another app on the port.
         let pages = pages
             .as_array()
@@ -93,6 +93,11 @@ impl DevTools {
             .map(str::to_string)
             .ok_or_else(|| "Steam is still starting. Try again in a few seconds.".into())
     }
+}
+
+/// Steam runs without its client controls; a restart from RBX Tools enables them.
+fn unavailable() -> Error {
+    Error::needs_steam_restart(UNAVAILABLE)
 }
 
 /// A failed exchange with Steam's client controls.

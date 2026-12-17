@@ -15,7 +15,7 @@ const pages: Option<Page>[] = [["library", "Tool Library"], ["steamy", "Steamy F
 const steamStates: Option<TestViewSteamState>[] = testViewSteamStates.map(state => [state, state.replace("-last-confirmed", " (last confirmed)")]);
 const selections: Option<string>[] = SelectionPresets.all.map(preset => [preset.name, preset.name]);
 const toasts: Option<ToastChoice>[] = [
-  ["none", "None"], ["success", "Success"], ["error", "Error"], ["update", "Update with button"], ["stacked", "Error + update stack"],
+  ["none", "None"], ["success", "Success"], ["error", "Error"], ["restart-error", "Error with Restart Steam"], ["update", "Update with button"], ["stacked", "Error + update stack"],
 ];
 const modals: Option<ModalChoice>[] = [
   ["none", "None"], ["settings", "Settings"], ["update", "Startup update"], ["force", "Force restart confirmation"],

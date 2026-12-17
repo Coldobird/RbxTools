@@ -11,6 +11,8 @@ export type TestViewSteamState = typeof testViewSteamStates[number];
 export class TestViewFixtures {
   static readonly steamPath = "C:\\Preview\\Steam\\steam.exe";
   static readonly update = { version: "99.0.0" } as const;
+  static readonly restartError =
+    "Steam's client controls are unavailable. Restart Steam from RBX Tools once so it starts with fast offline controls.";
 
   /** A Steam reading that looks like `state`. */
   static steamStatus(state: TestViewSteamState): SteamStatus {

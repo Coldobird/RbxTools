@@ -7,6 +7,7 @@ import { Timings } from "../platform/Timings";
 import { TestViewMode } from "../testview/TestViewMode";
 import { AppController } from "./AppController";
 import { SteamToolView } from "./views/SteamToolView";
+import { ToastView } from "./views/ToastView";
 
 /** A stand-in desktop backend with a scriptable Steam. */
 class FakeDesktop implements Desktop {
@@ -17,6 +18,8 @@ class FakeDesktop implements Desktop {
   statusError: DesktopError | null = null;
   /** Steam ignores graceful shutdowns. */
   stuck = false;
+  /** Steam runs without its client controls until restarted from RBX Tools. */
+  controlsUnavailable = false;
   readonly calls: string[] = [];
 
   constructor(private readonly testMode: TestViewMode) {}
@@ -38,11 +41,13 @@ class FakeDesktop implements Desktop {
   async restartSteam(force: boolean, onLoadingUi?: () => void): Promise<void> {
     this.calls.push(force ? "force-restart" : "restart");
     if (this.stuck && !force) throw new DesktopError("steam-still-running", "Steam is still running.");
+    this.controlsUnavailable = false;
     onLoadingUi?.();
   }
 
   async setNetworkPaused(paused: boolean): Promise<SteamStatus> {
     this.calls.push(paused ? "pause" : "resume");
+    if (this.controlsUnavailable) throw new DesktopError("needs-steam-restart", "Steam's client controls are unavailable.");
     this.steam = { ...this.steam, networkPaused: paused, steamOnline: paused ? false : this.steam.steamOnline };
     return SteamStatus.from(this.steam);
   }
@@ -125,6 +130,26 @@ describe("live desktop", () => {
     app.controller.stop();
   });
 
+  it("offers a Steam restart when Steam's controls need one, and the restart clears it", async () => {
+    const app = new Harness();
+    app.desktop.controlsUnavailable = true;
+    app.controller.start();
+    await app.wait();
+    app.controller.toggleNetwork();
+    await app.wait();
+    const toast = new ToastView(app.state, app.controller);
+    expect(toast.showsRestartButton).toBe(true);
+    expect(toast.canRestart).toBe(true);
+    app.controller.restartSteam();
+    await app.wait();
+    expect(app.desktop.calls).toEqual(["pause", "restart"]);
+    expect(app.state.error).toBeNull();
+    app.controller.toggleNetwork();
+    await app.wait();
+    expect(app.state.status.networkPaused).toBe(true);
+    app.controller.stop();
+  });
+
   it("keeps showing the restoring label until Steam confirms it is online", async () => {
     const app = new Harness();
     app.desktop.steam = { ...app.desktop.steam, networkPaused: true, steamOnline: false };
@@ -150,7 +175,7 @@ describe("live desktop", () => {
     expect(app.state.error).toBeNull();
     expect(app.steamTool.networkLabel).toBe("Steam online");
     await app.wait(6_000);
-    expect(app.state.error).toBe("Steam stopped answering.");
+    expect(app.state.error).toEqual({ message: "Steam stopped answering.", offersSteamRestart: false });
     expect(app.steamTool.networkLabel).toBe("Last confirmed online");
     app.controller.stop();
   });

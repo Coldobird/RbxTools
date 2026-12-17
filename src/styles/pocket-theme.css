@@ -149,7 +149,7 @@ button:disabled { opacity: .62; }
 .toast.error { border-color: #df8c72; color: #ffe0cb; background: #59303a; }
 .toast.success { border-color: #a5bd82; color: #e2efc7; background: #384031; }
 .toast button:not(.small-button) { color: inherit; }
-.toast .toast-update { padding: 5px 8px; }
+.toast .toast-action { padding: 5px 8px; }
 .tool-art { background: #512733; border-color: #c56673; }
 .tool-card:hover { background: #87414b; }
 .tool-title h2 { font-family: var(--pixel); line-height: 1.8; }

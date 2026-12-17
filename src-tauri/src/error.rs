@@ -14,6 +14,8 @@ pub enum ErrorKind {
     Busy,
     /// Steam ignored a graceful shutdown; a forced restart may be offered.
     SteamStillRunning,
+    /// Steam must be restarted from RBX Tools before this works; a restart may be offered.
+    NeedsSteamRestart,
 }
 
 /// A failure with a user-facing message. Commands return it to the interface
@@ -36,6 +38,13 @@ impl Error {
         Self {
             kind: ErrorKind::SteamStillRunning,
             message: "Steam is still running.".into(),
+        }
+    }
+
+    pub fn needs_steam_restart(message: impl Into<String>) -> Self {
+        Self {
+            kind: ErrorKind::NeedsSteamRestart,
+            message: message.into(),
         }
     }
 

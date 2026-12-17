@@ -95,7 +95,7 @@ describe("network control", () => {
 
 describe("tool summary", () => {
   it("puts errors first, then restarts, then the connection", () => {
-    expect(new Situation().with({ error: "Failed" }).view.toolLabel).toBe("Needs attention");
+    expect(new Situation().with({ error: { message: "Failed", offersSteamRestart: false } }).view.toolLabel).toBe("Needs attention");
     expect(new Situation().with({ restartPhase: "restarting" }).view).toMatchObject({ toolLabel: "Restarting…", toolIcon: "restarting" });
     expect(new Situation().steam("paused").view.toolLabel).toBe("Steam network paused");
     expect(new Situation().steam("stopped").view.toolLabel).toBe("Steam is not running");

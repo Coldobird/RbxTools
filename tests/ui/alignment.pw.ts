@@ -72,6 +72,17 @@ for (const scenario of scenarios) {
         report.near(icon.center.y, InkMeter.center(await InkMeter.box(row)).y, `control status ${state} icon to row center`);
       }
     }
+
+    for (const toast of ["restart-error", "update"] as const) {
+      await panel.briefly("Toast", toast);
+      const button = page.locator(".toast .toast-action");
+      await expect(button).toHaveCount(1);
+      const label = await meter.measure(button.locator(":scope > .ui-label"));
+      const center = InkMeter.center(await InkMeter.box(button));
+      report.near(label.center.x, center.x, `${toast} toast button label horizontal`);
+      report.near(label.center.y, center.y, `${toast} toast button label vertical`);
+    }
+    await panel.briefly("Toast", "none");
     console.log(`Alignment at ${scenario.width}px (${scenario.textSize}): ${report.summary()}`);
     report.assertAligned();
   });

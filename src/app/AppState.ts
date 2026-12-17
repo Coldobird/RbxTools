@@ -15,6 +15,12 @@ export interface Notice {
   readonly offersUpdate: boolean;
 }
 
+export interface ErrorNotice {
+  readonly message: string;
+  /** Restarting Steam from RBX Tools fixes it: the toast carries a Restart Steam button. */
+  readonly offersSteamRestart: boolean;
+}
+
 export interface UpdateState {
   readonly available: AvailableUpdate | null;
   readonly error: string | null;
@@ -30,7 +36,7 @@ export interface AppState {
   /** The first live status reading has not arrived yet. */
   readonly loading: boolean;
   readonly running: RunningActions;
-  readonly error: string | null;
+  readonly error: ErrorNotice | null;
   readonly notice: Notice | null;
   readonly update: UpdateState;
   readonly modal: ModalName | null;

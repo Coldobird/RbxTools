@@ -1,4 +1,4 @@
-import type { AppState, Notice } from "../AppState";
+import type { AppState, ErrorNotice, Notice } from "../AppState";
 import type { AppAbout } from "./AppAbout";
 import { StateView } from "./StateView";
 import { UpdateView } from "./UpdateView";
@@ -12,7 +12,7 @@ export class ToastView extends StateView {
     this.update = new UpdateView(state);
   }
 
-  get error(): string | null {
+  get error(): ErrorNotice | null {
     return this.state.error;
   }
 
@@ -23,6 +23,15 @@ export class ToastView extends StateView {
   /** Desktop and test-view errors come from the system; browser-preview ones explain the preview. */
   get isSystemError(): boolean {
     return this.about.isDesktop || this.state.testView;
+  }
+
+  /** The error is fixed by restarting Steam, and a restart can start now. */
+  get showsRestartButton(): boolean {
+    return !!this.error?.offersSteamRestart;
+  }
+
+  get canRestart(): boolean {
+    return this.state.running.canStart("restart");
   }
 
   get showsUpdateButton(): boolean {
