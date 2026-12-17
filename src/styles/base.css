@@ -690,7 +690,8 @@ main {
   min-width: 0;
 }
 
-.setting-row strong {
+/* Labels of settings and form fields. */
+.setting-row strong, .fast-send-field label {
   font-weight: 600;
 }
 

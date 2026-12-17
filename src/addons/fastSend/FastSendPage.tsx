@@ -107,7 +107,7 @@ function CreateForm({ controller, state }: PanelProps) {
       <FormHeading icon={<IconPlus size={26} />} title="Create group" onClose={() => controller.showForm("groups")} />
       <p>Send its code to invite people. Anyone in the group can invite others, and it goes on while you're away.</p>
       <Field id="fast-send-group-name" label="Group name" value={state.groupName} hint={state.hints.groupName}
-        help="Everyone in the group sees this name." onChange={value => controller.setGroupName(value)} autoFocus />
+        onChange={value => controller.setGroupName(value)} autoFocus />
       <SubmitButton busy={state.busy} label="Create group" busyLabel="Creating" />
     </form>
   );
@@ -138,14 +138,14 @@ function FormHeading({ icon, title, onClose }: { icon: ReactNode; title: string;
 }
 
 function Field({ id, label, value, hint, help, onChange, autoFocus, maxLength = 32 }: {
-  id: string; label: string; value: string; hint?: string; help: string; onChange: (value: string) => void; autoFocus?: boolean; maxLength?: number;
+  id: string; label: string; value: string; hint?: string; help?: string; onChange: (value: string) => void; autoFocus?: boolean; maxLength?: number;
 }) {
   return (
     <div className="fast-send-field">
       <label className="ui-label" htmlFor={id}>{label}</label>
       <input id={id} className="text-input" value={value} spellCheck={false} autoComplete="off" autoFocus={autoFocus} maxLength={maxLength}
-        aria-invalid={Boolean(hint)} aria-describedby={`${id}-hint`} onChange={event => onChange(event.target.value)} />
-      <span id={`${id}-hint`} className={`ui-label fast-send-hint${hint ? " is-wrong" : ""}`}>{hint ?? help}</span>
+        aria-invalid={Boolean(hint)} aria-describedby={hint ?? help ? `${id}-hint` : undefined} onChange={event => onChange(event.target.value)} />
+      {(hint ?? help) && <span id={`${id}-hint`} className={`ui-label fast-send-hint${hint ? " is-wrong" : ""}`}>{hint ?? help}</span>}
     </div>
   );
 }

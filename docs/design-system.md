@@ -111,7 +111,7 @@ Use role variables and selectors. Sizes below are font size/line height. Classic
 - Keep focus trapping and restoration. `dismissible` governs Escape and backdrop clicks. `closeDisabled` governs the close button. Use the card frame with solid `#59303a`, width `min(540px, 100%)`, max-height 90vh, auto overflow and padding 24.
 - Pair a 26px accent icon with the title, gap 12. Reserve 28px on the right for the 28×28 close button. Actions wrap right with margin-top 24, gap 14 and buttons at least 132×42. Modal secondary uses `#512733`, border `#a8535c` and shadow `inset 2px 2px #79404b, 2px 3px #190e15`.
 
-**Setting row** uses `minmax(0, 1fr) auto`, gap 18, padding `21px 0`, 1px `#9b5661` divider and a small button up to 160 wide. Descriptions use `#e2b6aa`. Wrap paths anywhere with `.path-label`.
+**Setting row** uses `minmax(0, 1fr) auto`, gap 18, padding `21px 0`, 1px `#9b5661` divider and a small button up to 160 wide. Its label and form field labels are semibold (600). Descriptions use `#e2b6aa`. Wrap paths anywhere with `.path-label`.
 
 **Empty states**
 - Library `.empty-slot` uses padding 36, `1px dashed #a06368` and `#d3a59f` on `#362029cc`.
