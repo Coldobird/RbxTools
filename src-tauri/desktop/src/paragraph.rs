@@ -41,9 +41,15 @@ pub struct Paragraph {
 /// Breaks `text` into lines no wider than `max` (unless one word is), where
 /// `width` measures a candidate line without its trailing space.
 fn break_lines(text: &str, max: Option<f32>, width: impl Fn(&str) -> f32) -> Vec<String> {
+    let words: Vec<&str> = text.split(' ').filter(|word| !word.is_empty()).collect();
+    // Most text fits on one line: measure it whole before trying each break.
+    let whole = words.join(" ");
+    if max.is_none_or(|max| width(&whole) <= max) {
+        return vec![whole];
+    }
     let mut lines = Vec::new();
     let mut line = String::new();
-    for word in text.split(' ').filter(|word| !word.is_empty()) {
+    for word in words {
         if line.is_empty() {
             line = word.to_owned();
             continue;
@@ -59,9 +65,16 @@ fn break_lines(text: &str, max: Option<f32>, width: impl Fn(&str) -> f32) -> Vec
     lines
 }
 
+/// `text` shaped on one line in `style`.
+fn shape(text: SharedString, style: &TextStyle, window: &Window) -> gpui::ShapedLine {
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    window.text_system().shape_line(text.clone(), font_size, &[style.to_run(text.len())], None)
+}
+
+/// [`shape`]'s width, without copying `text`.
 fn line_width(text: &str, style: &TextStyle, window: &Window) -> Pixels {
     let font_size = style.font_size.to_pixels(window.rem_size());
-    window.text_system().shape_line(text.to_owned().into(), font_size, &[style.to_run(text.len())], None).width
+    window.text_system().layout_line(text, font_size, &[style.to_run(text.len())], None).width
 }
 
 impl Element for Paragraph {
@@ -81,7 +94,7 @@ impl Element for Paragraph {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         window: &mut Window,
-        cx: &mut App,
+        _: &mut App,
     ) -> (LayoutId, ()) {
         let mut style = Style::default();
         style.refine(&self.style);
@@ -108,7 +121,6 @@ impl Element for Paragraph {
             let width = known.width.unwrap_or(if even { px((f32::from(widest) / 2.).ceil() * 2.) } else { widest });
             size(width, line_height * lines.borrow().len() as f32)
         });
-        let _ = cx;
         (layout, ())
     }
 
@@ -125,17 +137,18 @@ impl Element for Paragraph {
         cx: &mut App,
     ) {
         let style = window.text_style();
-        let font_size = style.font_size.to_pixels(window.rem_size());
         let line_height = style.line_height_in_pixels(window.rem_size());
         let scale = window.scale_factor();
         let snap = |x: Pixels| px((f32::from(x) * scale).round() / scale);
         if self.tail && line_width(&self.text, &style, window) > bounds.size.width {
-            let ellipsis = window.text_system().shape_line("\u{2026}".into(), font_size, &[style.to_run('\u{2026}'.len_utf8())], None);
+            let ellipsis = shape("\u{2026}".into(), &style, window);
             let room = bounds.size.width - ellipsis.width;
             let text = self.text.as_ref();
-            let start = text.char_indices().map(|(i, _)| i).find(|&i| line_width(&text[i..], &style, window) <= room).unwrap_or(text.len());
-            let rest: SharedString = text[start..].to_owned().into();
-            let shaped = window.text_system().shape_line(rest.clone(), font_size, &[style.to_run(rest.len())], None);
+            // Ends only get narrower as they start later, so search for the longest that fits.
+            let starts: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
+            let first = starts.partition_point(|&i| line_width(&text[i..], &style, window) > room);
+            let start = starts.get(first).copied().unwrap_or(text.len());
+            let shaped = shape(text[start..].to_owned().into(), &style, window);
             // The ellipsis leads the kept end, which sits flush right.
             let x = bounds.right() - shaped.width;
             let _ = ellipsis.paint(point(snap(x - ellipsis.width), bounds.top()), line_height, TextAlign::Left, None, window, cx);
@@ -143,7 +156,7 @@ impl Element for Paragraph {
             return;
         }
         for (index, line) in self.lines.borrow().iter().enumerate() {
-            let shaped = window.text_system().shape_line(line.clone(), font_size, &[style.to_run(line.len())], None);
+            let shaped = shape(line.clone(), &style, window);
             let free = bounds.size.width - shaped.width;
             let x = bounds.left()
                 + match if self.even { TextAlign::Left } else { style.text_align } {

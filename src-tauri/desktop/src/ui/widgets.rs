@@ -1,18 +1,21 @@
 //! Controls shared by every page and dialog: buttons, status icons and
 //! labels, with the web UI's hover, pressed and disabled looks.
 
-use super::{controller::now_ms, RbxApp};
+use super::{controller::now_ms, layout::Layout, RbxApp};
 use crate::{
     icons,
-    model::views::StatusIcon,
-    paint::{icon, rotated_icon, shadow, spinner, Fill, Panel, Shadow, Veil},
+    model::{state::Page, views::StatusIcon},
+    paint::{current_icon, icon, rotated_icon, shadow, spinner, Fill, Glyph, Panel, Shadow, Veil},
     paragraph::label,
     theme::*,
 };
 use gpui::{
-    div, prelude::*, px, AnyElement, Bounds, ClickEvent, Context, CursorStyle, Div, ElementId, Pixels, SharedString, Stateful,
+    div, prelude::*, px, AnyElement, Bounds, ClickEvent, Context, CursorStyle, Div, ElementId, Hsla, Pixels, SharedString, Stateful,
 };
 use std::{cell::Cell, rc::Rc};
+
+/// How long each block of [`chase`] stays lit.
+pub const CHASE_STEP_MS: u64 = 300;
 
 /// `button:disabled { opacity: .62 }`.
 pub const DISABLED_OPACITY: f32 = 0.62;
@@ -27,6 +30,43 @@ pub struct Backdrop {
 impl Backdrop {
     pub fn new(fill: Fill) -> Self {
         Self { fill, area: Rc::default() }
+    }
+
+    /// A card over this backdrop, recording its area for the faded controls inside.
+    pub fn card(&self, border_color: u32) -> Panel {
+        Panel { record: Some(self.area.clone()), ..card_panel(self.fill, border_color) }
+    }
+}
+
+/// `.control-card`'s `linear-gradient(120deg, #88424d, #65303d)`.
+pub fn card_fill() -> Fill {
+    Fill::Gradient(120., color(0x88424d), color(0x65303d))
+}
+
+/// `.control-card, .tool-card, .modal` (pocket-theme.css): a 3px border over
+/// two inset rings, a dark outer ring and a hard drop shadow.
+pub fn card_panel(background: Fill, border_color: u32) -> Panel {
+    Panel {
+        background: Some(background),
+        border: 3.,
+        border_color: Some(color(border_color)),
+        inset: vec![shadow(0., 0., 3., color(0x994d57)), shadow(0., 0., 6., color(0x763945))],
+        outer: vec![shadow(0., 0., 3., color(0x24131c)), shadow(5., 6., 0., color(0x190e15))],
+        ..Default::default()
+    }
+}
+
+impl ButtonStyle {
+    /// The button's box, lit while `hover`.
+    pub fn panel(&self, hover: bool) -> Panel {
+        Panel {
+            background: Some(Fill::Solid(color(if hover { self.hover_background } else { self.background }))),
+            border: self.border,
+            border_color: Some(color(self.border_color)),
+            inset: shadows(self.inset),
+            outer: shadows(self.outer),
+            ..Default::default()
+        }
     }
 }
 
@@ -117,11 +157,7 @@ pub fn clickable(
     if !enabled {
         return element.cursor(CursorStyle::OperationNotAllowed);
     }
-    super::focus::focusable(element, cx)
-        .cursor_pointer()
-        // `button:not(:disabled):active { transform: translateY(1px) }`
-        .active(|style| style.top(px(1.)))
-        .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| on_click(app, cx)))
+    clickable_unfocused(super::focus::focusable(element, cx), true, cx, on_click)
 }
 
 /// [`clickable`] for a control that already made itself focusable.
@@ -134,6 +170,7 @@ pub fn clickable_unfocused(
     if !enabled {
         return element.cursor(CursorStyle::OperationNotAllowed);
     }
+    // `button:not(:disabled):active { transform: translateY(1px) }`
     element.cursor_pointer().active(|style| style.top(px(1.))).on_click(cx.listener(move |app, _: &ClickEvent, _, cx| on_click(app, cx)))
 }
 
@@ -166,15 +203,7 @@ pub fn icon_button(
     on_click: impl Fn(&mut RbxApp, &mut Context<RbxApp>) + 'static,
 ) -> Stateful<Div> {
     let hover = enabled && hovered == Some(id);
-    let panel = Panel {
-        background: Some(Fill::Solid(color(if hover { style.hover_background } else { style.background }))),
-        border: style.border,
-        border_color: Some(color(style.border_color)),
-        inset: shadows(style.inset),
-        outer: shadows(style.outer),
-        ..Default::default()
-    };
-    let element = text(panel.div(), Type::BODY)
+    let element = text(style.panel(hover).div(), Type::BODY)
         .id(ElementId::Name(id.into()))
         .flex()
         .items_center()
@@ -207,7 +236,7 @@ pub fn nudged(element: impl IntoElement) -> Div {
 /// The caller keeps redrawing while it shows.
 pub fn chase(size: f32, ink: gpui::Hsla) -> AnyElement {
     let t = now_ms();
-    let lit = |block: u64| if (t + 300 * block) % 1200 < 300 { 1. } else { 0.3 };
+    let lit = |block: u64| if (t + CHASE_STEP_MS * block) % (4 * CHASE_STEP_MS) < CHASE_STEP_MS { 1. } else { 0.3 };
     spinner(size, ink, [lit(0), lit(1), lit(2), lit(3)]).into_any_element()
 }
 
@@ -249,4 +278,76 @@ impl StatusIcon {
             Self::Unknown => icon(icons::ALERT, size, ink).into_any_element(),
         }
     }
+}
+
+/// Text over a hard `text-shadow: dx dy 0` copy of itself.
+fn shadowed_text(label: &'static str, role: Type, ink: Hsla, shade: Hsla) -> Div {
+    text(div(), role)
+        .relative()
+        .text_color(ink)
+        .whitespace_nowrap()
+        .child(text(div(), role).absolute().top(px(3.)).left(px(3.)).text_color(shade).child(label))
+        .child(div().relative().child(label))
+}
+
+/// A page's `h1`, with its `text-shadow: 3px 3px #1b1017`.
+pub fn page_title(label: &'static str, layout: Layout) -> Div {
+    shadowed_text(label, layout.page_title(), color(colors::TEXT), color(colors::TITLE_SHADOW))
+}
+
+/// `.tool-page-heading`: back to the library, the tool's 60px mark and its title.
+pub fn tool_heading(mark: impl IntoElement, title: &'static str, layout: Layout, cx: &mut Context<RbxApp>) -> Div {
+    div().pt(px(2.)).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(20.))
+            .mt(px(6.))
+            .mb(px(28.))
+            .child(back_button(cx))
+            .child(mark)
+            // `.tool-page-heading h1`'s 2px drop.
+            .child(page_title(title, layout).relative().top(px(2.))),
+    )
+}
+
+/// `.tool-back`: brightens and slides left on hover, further while pressed.
+fn back_button(cx: &mut Context<RbxApp>) -> impl IntoElement {
+    let element = div()
+        .id("tool-back")
+        .relative()
+        .w(px(48.))
+        .h(px(56.))
+        .mr(px(-14.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(color(colors::ACCENT_SOFT))
+        .hover(|style| style.text_color(color(0xfff0dc)).left(px(-2.)))
+        .child(current_icon(icons::BACK, 41.));
+    clickable(element, true, cx, |app, cx| app.show_page(Page::Library, cx))
+        .active(|style| style.text_color(color(0xf39897)).left(px(-4.)).top(px(0.)))
+}
+
+/// `.text-button`: an optional icon (glyph and size) and a label, without a box.
+pub fn text_button(
+    id: &'static str,
+    glyph: Option<(Glyph, f32)>,
+    words: &'static str,
+    enabled: bool,
+    backdrop: &Backdrop,
+    cx: &mut Context<RbxApp>,
+    on_click: impl Fn(&mut RbxApp, &mut Context<RbxApp>) + 'static,
+) -> Stateful<Div> {
+    let element = div()
+        .id(ElementId::Name(id.into()))
+        .relative()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_color(color(0xf3b4ab))
+        .children(glyph.map(|(glyph, size)| current_icon(glyph, size)))
+        .child(nudged(label(words)));
+    clickable(fade_when_disabled(element, enabled, backdrop, vec![]), enabled, cx, on_click)
 }

@@ -43,7 +43,7 @@ use upload::Share;
 /// The most members a saved group remembers.
 const MEMBER_LIMIT: usize = 32;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FastSendStatus {
     /// Your name in every group: the one you chose, else this computer's.
@@ -56,14 +56,14 @@ pub struct FastSendStatus {
     pub downloads: Vec<DownloadStatus>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupEntry {
     pub id: String,
     pub name: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupStatus {
     pub id: String,
@@ -80,7 +80,7 @@ pub struct GroupStatus {
     pub items: Vec<ItemStatus>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemberStatus {
     pub id: u32,
@@ -88,7 +88,7 @@ pub struct MemberStatus {
     pub you: bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemStatus {
     pub id: String,
@@ -102,7 +102,7 @@ pub struct ItemStatus {
     pub uploads: u32,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadStatus {
     pub item: String,

@@ -13,7 +13,9 @@ use gpui::{
 use gpui::{ContentMask, Corners, RenderImage};
 use image::RgbaImage;
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, HashMap},
+    hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
     sync::{Arc, Mutex},
 };
@@ -62,7 +64,7 @@ pub fn label_icon(glyph: Glyph, size_px: f32) -> impl IntoElement {
         let edges = glyph.edges();
         let (device, scale) = snapped(bounds, window);
         let (w, h) = (device.size.width as f32, device.size.height as f32);
-        paint_runs(window, device, scale, |x, y| {
+        paint_runs(window, device, scale, ("label", glyph.path, glyph.grid, bits(color)), |x, y| {
             let sampled = covered(color, x, y, |sx, sy| edges.winding(sx * glyph.grid as f32 / w, sy * glyph.grid as f32 / h) != 0)?;
             (sampled.a >= color.a * 0.5).then_some(color)
         });
@@ -96,7 +98,7 @@ fn paint_glyph(glyph: Glyph, bounds: Bounds<Pixels>, color: Hsla, degrees: f32, 
     let (device, scale) = snapped(bounds, window);
     let (w, h) = (device.size.width as f32, device.size.height as f32);
     let (sin, cos) = (-degrees).to_radians().sin_cos();
-    paint_runs(window, device, scale, |x, y| {
+    paint_runs(window, device, scale, ("glyph", glyph.path, glyph.grid, bits(color), degrees.to_bits()), |x, y| {
         covered(color, x, y, |sx, sy| {
             let (dx, dy) = (sx - w / 2., sy - h / 2.);
             let (gx, gy) = (dx * cos - dy * sin + w / 2., dx * sin + dy * cos + h / 2.);
@@ -111,7 +113,7 @@ pub fn spinner(size_px: f32, color: Hsla, opacity: [f32; 4]) -> impl IntoElement
         let (device, scale) = snapped(bounds, window);
         let (w, h) = (device.size.width as f32, device.size.height as f32);
         let blocks = [(2., 2.), (15., 2.), (15., 15.), (2., 15.)];
-        paint_runs(window, device, scale, |x, y| {
+        paint_runs(window, device, scale, ("spinner", bits(color), opacity.map(f32::to_bits)), |x, y| {
             // The blocks never share a pixel's samples, so each pixel takes the one it touches.
             blocks.iter().enumerate().find_map(|(block, &(bx, by))| {
                 let lit = Hsla { a: color.a * opacity[block], ..color };
@@ -147,9 +149,9 @@ pub fn cut_corner_box(color: Hsla, cut: f32) -> gpui::Canvas<()> {
                 1. - (2. - d) * (2. - d) / 2.
             }
         };
-        paint_runs(window, device, scale, |x, y| {
+        paint_runs(window, device, scale, ("cut", bits(color), cut), |x, y| {
             let a = coverage(x, y);
-            (a > 0.).then(|| Hsla { a: color.a * a, ..color })
+            (a > 0.).then_some(Hsla { a: color.a * a, ..color })
         });
     })
 }
@@ -174,13 +176,13 @@ pub fn bitmap(
         if let Some((dx, dy, color)) = shadow {
             let moved = Bounds { origin: bounds.origin + point(px(dx), px(dy)), size: bounds.size };
             let (device, scale) = snapped(moved, window);
-            paint_runs(window, device, scale, |x, y| {
+            paint_runs(window, device, scale, ("bitmap-shadow", image.as_ptr() as usize, bits(color)), |x, y| {
                 let [.., a] = sample(device, x, y);
                 (a > 0).then(|| with_alpha(color, a))
             });
         }
         let (device, scale) = snapped(bounds, window);
-        paint_runs(window, device, scale, |x, y| {
+        paint_runs(window, device, scale, ("bitmap", image.as_ptr() as usize, tint.map(bits)), |x, y| {
             let [r, g, b, a] = sample(device, x, y);
             (a > 0).then(|| match tint {
                 Some(tint) => with_alpha(tint, a),
@@ -201,19 +203,19 @@ pub fn raster(key: &'static str, pixel: fn(u32, u32, u32, u32) -> [u8; 4]) -> gp
         let (device, scale) = snapped(bounds, window);
         let (w, h) = (device.size.width as u32, device.size.height as u32);
         let image = {
-            static CACHE: Mutex<Vec<((&str, u32, u32), Arc<RenderImage>)>> = Mutex::new(Vec::new());
+            // The latest size per key; a resize replaces it.
+            type Sized = (u32, u32, Arc<RenderImage>);
+            static CACHE: Mutex<BTreeMap<&str, Sized>> = Mutex::new(BTreeMap::new());
             let mut cache = CACHE.lock().unwrap();
-            match cache.iter().find(|(k, _)| *k == (key, w, h)) {
-                Some((_, image)) => image.clone(),
-                None => {
+            match cache.get(key) {
+                Some((cw, ch, image)) if (*cw, *ch) == (w, h) => image.clone(),
+                _ => {
                     let buffer = RgbaImage::from_fn(w, h, |x, y| {
                         let [r, g, b, a] = pixel(w, h, x, y);
                         image::Rgba([b, g, r, a])
                     });
                     let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
-                    // Keep the latest size per key; a resize replaces it.
-                    cache.retain(|((k, ..), _)| *k != key);
-                    cache.push(((key, w, h), image.clone()));
+                    cache.insert(key, (w, h, image.clone()));
                     image
                 }
             }
@@ -238,28 +240,62 @@ fn snapped(bounds: Bounds<Pixels>, window: &Window) -> (Bounds<i32>, f32) {
     (Bounds { origin: point(left, top), size: size((right - left).max(1), (bottom - top).max(1)) }, scale)
 }
 
+/// A colour's bits, for cache keys.
+fn bits(color: Hsla) -> [u32; 4] {
+    [color.h, color.s, color.l, color.a].map(f32::to_bits)
+}
+
+/// Horizontal runs of equal colour in a box: x, y, length and colour, in device pixels.
+type Runs = Rc<Vec<(i32, i32, i32, Hsla)>>;
+
+thread_local! {
+    /// Runs per `paint_runs` key and box size, so each shape is sampled once, not every frame.
+    static RUNS: RefCell<HashMap<u64, Runs>> = RefCell::default();
+}
+
 /// Fills each horizontal run of equal colour as one quad, in device pixels.
-fn paint_runs(window: &mut Window, device: Bounds<i32>, scale: f32, color_at: impl Fn(i32, i32) -> Option<Hsla>) {
-    for y in 0..device.size.height {
-        let mut x = 0;
-        while x < device.size.width {
-            let Some(color) = color_at(x, y) else {
-                x += 1;
-                continue;
-            };
-            let start = x;
-            while x < device.size.width && color_at(x, y) == Some(color) {
-                x += 1;
-            }
-            let at = |v: i32| px(v as f32 / scale);
-            window.paint_quad(fill(
-                Bounds {
-                    origin: point(at(device.origin.x + start), at(device.origin.y + y)),
-                    size: size(at(x - start), at(1)),
-                },
-                color,
-            ));
+/// `key` names everything `color_at` reads besides the pixel and the box
+/// size; the runs are cached under it.
+fn paint_runs(window: &mut Window, device: Bounds<i32>, scale: f32, key: impl Hash, color_at: impl Fn(i32, i32) -> Option<Hsla>) {
+    let at = |v: i32| px(v as f32 / scale);
+    let logical = Bounds { origin: point(at(device.origin.x), at(device.origin.y)), size: size(at(device.size.width), at(device.size.height)) };
+    // Boxes scrolled out of view paint nothing.
+    if !window.content_mask().bounds.intersects(&logical) {
+        return;
+    }
+    let mut hasher = DefaultHasher::new();
+    (key, device.size.width, device.size.height).hash(&mut hasher);
+    let runs = RUNS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        // Shapes are few; a long-running app that saw many sizes just starts over.
+        if cache.len() > 1024 {
+            cache.clear();
         }
+        cache
+            .entry(hasher.finish())
+            .or_insert_with(|| {
+                let mut runs = Vec::new();
+                for y in 0..device.size.height {
+                    let mut run: Option<(i32, Hsla)> = None;
+                    for x in 0..=device.size.width {
+                        let color = if x < device.size.width { color_at(x, y) } else { None };
+                        if run.map(|(_, c)| Some(c)) != Some(color) {
+                            if let Some((start, c)) = run {
+                                runs.push((start, y, x - start, c));
+                            }
+                            run = color.map(|c| (x, c));
+                        }
+                    }
+                }
+                Rc::new(runs)
+            })
+            .clone()
+    });
+    for &(x, y, len, color) in runs.iter() {
+        window.paint_quad(fill(
+            Bounds { origin: point(at(device.origin.x + x), at(device.origin.y + y)), size: size(at(len), at(1)) },
+            color,
+        ));
     }
 }
 
@@ -412,7 +448,6 @@ pub struct Panel {
     pub background: Option<Fill>,
     pub border: f32,
     pub border_color: Option<Hsla>,
-    pub dashed: bool,
     /// Listed as in CSS: the first is drawn on top.
     pub outer: Vec<Shadow>,
     pub inset: Vec<Shadow>,
@@ -460,8 +495,7 @@ impl Panel {
             }
         }
         if let (Some(color), true) = (self.border_color, self.border > 0.) {
-            let style = if self.dashed { BorderStyle::Dashed } else { BorderStyle::Solid };
-            window.paint_quad(outline(bounds, color, style).border_widths(px(self.border)));
+            window.paint_quad(outline(bounds, color, BorderStyle::Solid).border_widths(px(self.border)));
         }
     }
 }
@@ -494,7 +528,7 @@ impl Veil {
                 // A gradient is laid out over its own box, so paint that box and mask it.
                 let quad = if matches!(self.backdrop, Fill::Gradient(..)) { area } else { region };
                 window.with_content_mask(Some(ContentMask { bounds: region }), |window| {
-                    window.paint_quad(fill(quad, background.clone()));
+                    window.paint_quad(fill(quad, background));
                 });
             }
         })

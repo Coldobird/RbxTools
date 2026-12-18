@@ -3,45 +3,29 @@
 
 use super::{
     layout::{half_column, Layout},
-    widgets::{button, clickable, fade_when_disabled, nudged, track_hover, Backdrop, IconPlace, AMBER, PRIMARY},
+    widgets::{button, card_fill, nudged, text_button, tool_heading, Backdrop, IconPlace, AMBER, PRIMARY},
     RbxApp,
 };
 use crate::{
     assets, icons,
     model::{
-        state::{AppState, Page},
+        state::AppState,
         views::StatusIcon,
     },
-    paint::{bitmap, current_icon, cut_corner_box, icon, shadow, Fill, Panel},
-    paragraph::{label, paragraph},
+    paint::{bitmap, cut_corner_box, icon, shadow, Fill, Panel},
+    paragraph::paragraph,
     theme::*,
 };
-use gpui::{div, prelude::*, px, AnyElement, Context, ElementId};
+use gpui::{div, prelude::*, px, AnyElement, Context};
 
 const GRID_GAP: f32 = 20.;
-/// `.control-card`'s `linear-gradient(120deg, #88424d, #65303d)`.
-fn card_background() -> Fill {
-    Fill::Gradient(120., color(0x88424d), color(0x65303d))
-}
 
 pub fn page(state: &AppState, layout: Layout, hovered: Option<&'static str>, cx: &mut Context<RbxApp>) -> impl IntoElement {
     // Two columns rounded down to even widths, then one at 760px.
     let column = if layout.compact() { layout.content_width() } else { half_column(layout.content_width(), GRID_GAP) };
     // `.control-card` padding: 26, then 21 at 1000px.
     let padding = if layout.narrow() { 21. } else { 26. };
-    div()
-        .pt(px(2.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(20.))
-                .mt(px(6.))
-                .mb(px(28.))
-                .child(back_button(cx))
-                .child(bitmap(assets::steamy_friends_mark(), 60., 60., Some(color(colors::STEAM_MARK)), Some((3., 3., color(0x29151c)))))
-                .child(super::library::shadowed_text("Steamy Friends", layout.page_title(), color(colors::TEXT), color(colors::TITLE_SHADOW)).relative().top(px(2.))),
-        )
+    tool_heading(steam_mark(), "Steamy Friends", layout, cx)
         .child(
             div()
                 .flex()
@@ -52,37 +36,14 @@ pub fn page(state: &AppState, layout: Layout, hovered: Option<&'static str>, cx:
         )
 }
 
-/// `.tool-back`: brightens and slides left on hover, further while pressed.
-pub(super) fn back_button(cx: &mut Context<RbxApp>) -> impl IntoElement {
-    let element = div()
-        .id("tool-back")
-        .relative()
-        .w(px(48.))
-        .h(px(56.))
-        .mr(px(-14.))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_color(color(colors::ACCENT_SOFT))
-        .hover(|style| style.text_color(color(0xfff0dc)).left(px(-2.)))
-        .child(current_icon(icons::BACK, 41.));
-    clickable(element, true, cx, |app, cx| app.show_page(Page::Library, cx))
-        .active(|style| style.text_color(color(0xf39897)).left(px(-4.)).top(px(0.)))
+/// `.steam-friend-logo`: the Steamy Friends mark at 60px with its drop shadow.
+pub(super) fn steam_mark() -> impl IntoElement {
+    bitmap(assets::steamy_friends_mark(), 60., 60., Some(color(colors::STEAM_MARK)), Some((3., 3., color(0x29151c))))
 }
 
 /// A `.control-card`, recording its background for the faded controls inside.
 fn card(width: f32, padding: f32, paused: bool, backdrop: &Backdrop) -> gpui::Div {
-    let panel = Panel {
-        background: Some(backdrop.fill),
-        border: 3.,
-        border_color: Some(color(if paused { 0x8d7348 } else { 0xce6971 })),
-        inset: vec![shadow(0., 0., 3., color(0x994d57)), shadow(0., 0., 6., color(0x763945))],
-        outer: vec![shadow(0., 0., 3., color(0x24131c)), shadow(5., 6., 0., color(0x190e15))],
-        record: Some(backdrop.area.clone()),
-        ..Default::default()
-    };
-    text(panel.div(), Type::BODY)
+    text(backdrop.card(if paused { 0x8d7348 } else { 0xce6971 }).div(), Type::BODY)
         .w(px(width))
         .min_h(px(340.))
         .flex()
@@ -149,31 +110,13 @@ fn status_line(icon_state: Option<StatusIcon>, text_label: &'static str) -> impl
 }
 
 /// `.text-button`: a folder icon and a label, centred under the card's button.
-fn text_button(
-    id: &'static str,
-    text_label: &'static str,
-    enabled: bool,
-    backdrop: &Backdrop,
-    cx: &mut Context<RbxApp>,
-) -> impl IntoElement {
-    let element = div()
-        .id(ElementId::Name(id.into()))
-        .relative()
-        .mt(px(17.))
-        .mx_auto()
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(6.))
-        .text_color(color(0xf3b4ab))
-        .child(icon(icons::FOLDER, 15., color(0xf3b4ab)))
-        .child(nudged(label(text_label)));
-    let element = fade_when_disabled(element, enabled, backdrop, vec![]);
-    clickable(track_hover(element, id, cx), enabled, cx, |app, cx| app.choose_steam_executable(cx))
+/// The Steam location link, centred under the card's button.
+fn locate_button(id: &'static str, words: &'static str, enabled: bool, backdrop: &Backdrop, cx: &mut Context<RbxApp>) -> impl IntoElement {
+    text_button(id, Some((icons::FOLDER, 15.)), words, enabled, backdrop, cx, |app, cx| app.choose_steam_executable(cx)).mt(px(17.)).mx_auto()
 }
 
 fn restart_card(state: &AppState, width: f32, padding: f32, hovered: Option<&'static str>, cx: &mut Context<RbxApp>) -> impl IntoElement {
-    let backdrop = Backdrop::new(card_background());
+    let backdrop = Backdrop::new(card_fill());
     let location = if state.has_steam_path() { "Change Steam location" } else { "Locate steam.exe" };
     card(width, padding, false, &backdrop)
         .child(control_icon(icon(icons::RESTART, 32., well_ink(false)).into_any_element(), false))
@@ -189,12 +132,12 @@ fn restart_card(state: &AppState, width: f32, padding: f32, hovered: Option<&'st
             cx,
             |app, cx| app.restart_steam(false, cx),
         ))
-        .child(text_button("locate-restart", location, !state.is_busy(), &backdrop, cx))
+        .child(locate_button("locate-restart", location, !state.is_busy(), &backdrop, cx))
 }
 
 fn network_card(state: &AppState, width: f32, padding: f32, hovered: Option<&'static str>, cx: &mut Context<RbxApp>) -> impl IntoElement {
     let paused = state.status.network_paused;
-    let backdrop = Backdrop::new(card_background());
+    let backdrop = Backdrop::new(card_fill());
     let glyph = if paused { icons::WIFI_OFF } else { icons::WIFI };
     card(width, padding, paused, &backdrop)
         .child(control_icon(icon(glyph, 26., well_ink(paused)).into_any_element(), paused))
@@ -210,5 +153,5 @@ fn network_card(state: &AppState, width: f32, padding: f32, hovered: Option<&'st
             cx,
             |app, cx| app.toggle_network(cx),
         ))
-        .children((!state.has_steam_path()).then(|| text_button("locate-network", "Locate steam.exe", !state.is_busy(), &backdrop, cx)))
+        .children((!state.has_steam_path()).then(|| locate_button("locate-network", "Locate steam.exe", !state.is_busy(), &backdrop, cx)))
 }

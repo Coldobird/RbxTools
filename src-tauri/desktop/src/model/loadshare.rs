@@ -76,10 +76,6 @@ impl Command {
     }
 }
 
-pub fn idle_status() -> FastSendStatus {
-    FastSendStatus { name: String::new(), save_folder: String::new(), groups: Vec::new(), group: None, downloads: Vec::new() }
-}
-
 #[derive(Clone, Debug)]
 pub struct LoadShareState {
     /// Commands reach the backend; false in the UI test view.
@@ -104,7 +100,7 @@ impl LoadShareState {
     pub fn new(live: bool) -> Self {
         Self {
             live,
-            status: idle_status(),
+            status: FastSendStatus::default(),
             form: Form::Groups,
             group_name: String::new(),
             name_input: None,
@@ -221,7 +217,7 @@ impl LoadShareState {
 
     pub fn answer(&mut self, yes: bool) -> Option<Command> {
         let confirm = self.confirm.take()?;
-        yes.then(|| match confirm.ask {
+        yes.then_some(match confirm.ask {
             Ask::Leave => Command::Disconnect,
             Ask::Forget(id) => Command::Forget(id),
             Ask::Unshare(id) => Command::Unshare(id),
@@ -284,10 +280,14 @@ impl LoadShareState {
     }
 
     /// A poll's reading, unless a command's newer answer arrived meanwhile.
-    pub fn polled(&mut self, version: u64, status: FastSendStatus) {
-        if version == self.version {
+    /// Takes a status read since `version`, unless a command answered first;
+    /// says whether anything changed.
+    pub fn polled(&mut self, version: u64, status: FastSendStatus) -> bool {
+        let changed = version == self.version && self.status != status;
+        if changed {
             self.status = status;
         }
+        changed
     }
 
     /// What leaving the current group interrupts, or None if nothing.
@@ -459,7 +459,7 @@ impl<'a> ItemView<'a> {
 
     /// What the row's arrow says on hover.
     // shortcut: the web shows this as the arrow's `title` tooltip; tooltips aren't ported yet, so only tests read it.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn activity_label(&self) -> String {
         match self.activity() {
             Activity::Checking => "Checking saved parts".into(),
@@ -641,7 +641,7 @@ mod tests {
         state.begin(&command);
         let mut failed = group(0, Vec::new());
         failed.phase = GroupPhase::Failed;
-        state.finish(&command, Ok(FastSendStatus { group: Some(failed), ..idle_status() }));
+        state.finish(&command, Ok(FastSendStatus { group: Some(failed), ..FastSendStatus::default() }));
         assert_eq!((state.code_input.trim(), state.form, state.busy()), (code.as_str(), Form::Join, false));
     }
 
@@ -690,8 +690,8 @@ mod tests {
         let mut state = LoadShareState::new(true);
         let version = state.version();
         state.begin(&Command::Disconnect);
-        state.finish(&Command::Disconnect, Ok(FastSendStatus { name: "new".into(), ..idle_status() }));
-        state.polled(version, FastSendStatus { name: "old".into(), ..idle_status() });
+        state.finish(&Command::Disconnect, Ok(FastSendStatus { name: "new".into(), ..FastSendStatus::default() }));
+        state.polled(version, FastSendStatus { name: "old".into(), ..FastSendStatus::default() });
         assert_eq!(state.status.name, "new");
     }
 

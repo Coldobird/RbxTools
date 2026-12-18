@@ -1,7 +1,6 @@
 //! Pixel glyphs, generated from src/ui/components/PixelIcons.tsx and the add-on marks.
 //! Pixelarticons 2.4.1 (MIT, Gerrit Halfmann) on a 24 grid, except the RBX
 //! glyphs noted with their own grid.
-#![allow(dead_code)] // The tool pages, modals and toasts use the rest.
 
 use crate::paint::Glyph;
 

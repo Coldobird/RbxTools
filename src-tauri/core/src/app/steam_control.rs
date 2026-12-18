@@ -32,6 +32,12 @@ pub struct LocalSteam {
     login: Arc<LoginChecker>,
 }
 
+impl Default for LocalSteam {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl LocalSteam {
     pub fn new() -> Self {
         Self {

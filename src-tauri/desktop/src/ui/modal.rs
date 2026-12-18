@@ -2,7 +2,7 @@
 //! (`ModalFrame.tsx`, `SettingsModal.tsx`, `UpdateModal.tsx`, `ForceRestartModal.tsx`).
 
 use super::{
-    widgets::{button, clickable_unfocused, fade_when_disabled, Backdrop, MODAL_SECONDARY, PRIMARY, SMALL},
+    widgets::{button, card_panel, clickable_unfocused, fade_when_disabled, Backdrop, MODAL_SECONDARY, PRIMARY, SMALL},
     RbxApp, SCROLLBAR_GUTTER,
 };
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
         loadshare::Confirm,
         state::{AppState, Modal},
     },
-    paint::{current_icon, icon, shadow, Fill, Panel},
+    paint::{current_icon, icon, Fill},
     paragraph::paragraph,
     theme::*,
 };
@@ -41,11 +41,11 @@ pub fn confirm_layer(app: &RbxApp, confirm: &Confirm, viewport_width: f32, cx: &
         heading(icons::ALERT, confirm.title.clone()),
         intro(confirm.message.clone()),
         actions([
-            action(button("confirm-no", &MODAL_SECONDARY, confirm.no, true, hovered, &backdrop, cx, |app, cx| app.answer_loadshare(false, cx))),
-            action(button("confirm-yes", &PRIMARY, confirm.yes, true, hovered, &backdrop, cx, |app, cx| app.answer_loadshare(true, cx))),
+            action(button("confirm-no", &MODAL_SECONDARY, confirm.no, true, hovered, &backdrop, cx, |app, cx| app.loadshare_do(|state| state.answer(false), cx))),
+            action(button("confirm-yes", &PRIMARY, confirm.yes, true, hovered, &backdrop, cx, |app, cx| app.loadshare_do(|state| state.answer(true), cx))),
         ]),
     ];
-    let no = |app: &mut RbxApp, cx: &mut Context<RbxApp>| app.answer_loadshare(false, cx);
+    let no = |app: &mut RbxApp, cx: &mut Context<RbxApp>| app.loadshare_do(|state| state.answer(false), cx);
     frame(body, true, &backdrop, viewport_width, cx, no, no)
 }
 
@@ -75,15 +75,7 @@ fn frame(
     let close = if can_close { super::focus::focusable_underlined(close, cx) } else { close };
     let close = clickable_unfocused(fade_when_disabled(close, can_close, backdrop, vec![]), can_close, cx, on_close);
     let dialog = text(
-        Panel {
-            background: Some(backdrop.fill),
-            border: 3.,
-            border_color: Some(color(0xce6971)),
-            inset: vec![shadow(0., 0., 3., color(0x994d57)), shadow(0., 0., 6., color(0x763945))],
-            outer: vec![shadow(0., 0., 3., color(0x24131c)), shadow(5., 6., 0., color(0x190e15))],
-            ..Default::default()
-        }
-        .div(),
+        card_panel(backdrop.fill, 0xce6971).div(),
         Type::BODY,
     )
     .id("modal")

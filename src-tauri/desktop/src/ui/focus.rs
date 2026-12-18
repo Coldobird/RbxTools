@@ -64,37 +64,28 @@ pub fn register(handle: &FocusHandle, cx: &mut App) {
 
 /// Makes `element` a tab stop with the keyboard focus ring.
 pub fn focusable(element: Stateful<Div>, cx: &mut App) -> Stateful<Div> {
-    let Some(id) = gpui::Element::id(&element) else { return element };
-    let handle = handle(&id, cx);
-    register(&handle, cx);
-    let ring = handle.clone();
-    element.track_focus(&handle).child(
-        canvas(|_, _, _| {}, move |bounds, _, window, _| paint_ring(&ring, bounds, window))
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-    )
+    with_indicator(element, cx, paint_ring)
 }
 
 /// `.modal-close:focus-visible::after`: a 2px bar 1px above the bottom, 6px in from each side.
 pub fn focusable_underlined(element: Stateful<Div>, cx: &mut App) -> Stateful<Div> {
+    with_indicator(element, cx, |ring, bounds, window| {
+        if ring.is_focused(window) && window.last_input_was_keyboard() {
+            let bar = Bounds::new(gpui::point(bounds.left() + px(6.), bounds.bottom() - px(3.)), gpui::size(bounds.size.width - px(12.), px(2.)));
+            window.paint_quad(gpui::fill(bar, color(RING)));
+        }
+    })
+}
+
+/// Makes `element` a tab stop whose focus `paint` draws over it.
+fn with_indicator(element: Stateful<Div>, cx: &mut App, paint: fn(&FocusHandle, Bounds<gpui::Pixels>, &mut Window)) -> Stateful<Div> {
     let Some(id) = gpui::Element::id(&element) else { return element };
     let handle = handle(&id, cx);
     register(&handle, cx);
     let ring = handle.clone();
-    element.track_focus(&handle).child(
-        canvas(|_, _, _| {}, move |bounds, _, window, _| {
-            if ring.is_focused(window) && window.last_input_was_keyboard() {
-                let bar = Bounds::new(gpui::point(bounds.left() + px(6.), bounds.bottom() - px(3.)), gpui::size(bounds.size.width - px(12.), px(2.)));
-                window.paint_quad(gpui::fill(bar, color(RING)));
-            }
-        })
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full(),
-    )
+    element
+        .track_focus(&handle)
+        .child(canvas(|_, _, _| {}, move |bounds, _, window, _| paint(&ring, bounds, window)).absolute().top_0().left_0().size_full())
 }
 
 /// The outline: 2px outside the border box, above the control's own shadows.

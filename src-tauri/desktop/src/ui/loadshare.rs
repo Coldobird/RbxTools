@@ -4,8 +4,8 @@ use super::{
     controller::now_ms,
     input::{InputEvent, TextInput},
     layout::Layout,
-    widgets::{chase, clickable, fade_when_disabled, icon_button, nudged, track_hover, Backdrop, PRIMARY, SMALL},
-    RbxApp, Services, ANIMATION_STEP_MS,
+    widgets::{card_fill, chase, text_button, tool_heading, CHASE_STEP_MS, clickable, fade_when_disabled, icon_button, track_hover, Backdrop, PRIMARY, SMALL},
+    RbxApp, Services,
 };
 use crate::{
     dialog, icons,
@@ -75,7 +75,7 @@ impl Fit {
             short: tight || layout.height <= 780.,
             stacked_bar: layout.width <= 800.,
             // An item spans the content width (the list's margins and padding cancel); 42 is its border and padding.
-            narrow_items: layout.content_width() - 42. <= 520.,
+            narrow_items: layout.content_width() - 2. * (3. + ITEM_PADDING.1) <= 520.,
         }
     }
 
@@ -85,7 +85,28 @@ impl Fit {
     }
 }
 
+/// The group bar's mark (badge or icon well) and the gap between its columns.
+const BAR_MARK: f32 = 38.;
+const BAR_GAP: f32 = 14.;
+/// An item card's padding (`.fast-send-item`), its arrow's size and its head's gap.
+const ITEM_PADDING: (f32, f32) = (14., 18.);
+const DIRECTION: f32 = 34.;
+const ITEM_GAP: f32 = 12.;
+
+/// The meter glint's step (`fast-send-flow`).
+const GLINT_STEP_MS: u64 = 250;
+
 impl LoadShare {
+    /// When the page's next animation step is due, given `next(step)`: the
+    /// connecting and busy chases, and the glint on moving meters.
+    pub fn next_frame(&self, next: impl Fn(u64) -> u64) -> Option<u64> {
+        let state = &self.state;
+        let group = state.status.group.as_ref();
+        let chase = state.busy() || group.is_some_and(|g| g.phase == GroupPhase::Connecting);
+        let glint = group.is_some() && state.status.downloads.iter().any(|d| d.phase == "transferring");
+        chase.then(|| next(CHASE_STEP_MS)).into_iter().chain(glint.then(|| next(GLINT_STEP_MS))).min()
+    }
+
     /// Builds the fields and routes their events to the app.
     pub fn new(live: bool, window: &mut Window, cx: &mut Context<RbxApp>) -> Self {
         let group_name = cx.new(|cx| TextInput::new(32, window, cx));
@@ -93,13 +114,13 @@ impl LoadShare {
         let name = cx.new(|cx| TextInput::new(32, window, cx));
         cx.subscribe(&group_name, |app, _, event, cx| match event {
             InputEvent::Changed(text) => app.loadshare_edit(|s| s.set_group_name(text.clone()), cx),
-            InputEvent::Submit => app.create_group(cx),
+            InputEvent::Submit => app.loadshare_do(LoadShareState::create_group, cx),
             InputEvent::Blur => {}
         })
         .detach();
         cx.subscribe(&code, |app, _, event, cx| match event {
             InputEvent::Changed(text) => app.loadshare_edit(|s| s.set_code_input(text.clone()), cx),
-            InputEvent::Submit => app.join_group(cx),
+            InputEvent::Submit => app.loadshare_do(LoadShareState::join, cx),
             InputEvent::Blur => {}
         })
         .detach();
@@ -107,7 +128,7 @@ impl LoadShare {
             InputEvent::Changed(text) => app.loadshare_edit(|s| s.set_name(text.clone()), cx),
             // Enter leaves the field, which saves it.
             InputEvent::Submit => window.focus(&app.focus, cx),
-            InputEvent::Blur => app.save_name(cx),
+            InputEvent::Blur => app.loadshare_do(LoadShareState::save_name, cx),
         })
         .detach();
         Self {
@@ -202,19 +223,10 @@ impl RbxApp {
     /// Polls the backend while the page is open.
     pub fn loadshare_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.loadshare.poll = (shown && !self.state.test_view).then(|| {
-            cx.spawn(async move |this, cx| loop {
-                let Ok(version) = this.update(cx, |app, _| app.loadshare.state.version()) else { return };
-                let service = cx.update(|cx| cx.global::<Services>().fast_send.clone());
-                let status = cx.background_executor().spawn(async move { service.status() }).await;
-                if this.update(cx, |app, cx| {
-                    app.loadshare.state.polled(version, status);
-                    cx.notify();
-                })
-                .is_err()
-                {
-                    return;
+            cx.spawn(async move |this, cx| {
+                while poll_once(&this, cx).await {
+                    cx.background_executor().timer(POLL).await;
                 }
-                cx.background_executor().timer(POLL).await;
             })
         });
     }
@@ -224,16 +236,7 @@ impl RbxApp {
         if self.state.test_view || self.loadshare.poll.is_some() {
             return;
         }
-        let version = self.loadshare.state.version();
-        cx.spawn(async move |this, cx| {
-            let service = cx.update(|cx| cx.global::<Services>().fast_send.clone());
-            let status = cx.background_executor().spawn(async move { service.status() }).await;
-            let _ = this.update(cx, |app, cx| {
-                app.loadshare.state.polled(version, status);
-                cx.notify();
-            });
-        })
-        .detach();
+        cx.spawn(async move |this, cx| poll_once(&this, cx).await).detach();
     }
 
     /// Sends `command` to the backend and shows its answer or its error.
@@ -256,8 +259,9 @@ impl RbxApp {
         .detach();
     }
 
-    fn send_some(&mut self, command: Option<Command>, cx: &mut Context<Self>) {
-        match command {
+    /// Applies a page action, sending the command it returns, if any.
+    pub fn loadshare_do(&mut self, action: impl FnOnce(&mut LoadShareState) -> Option<Command>, cx: &mut Context<Self>) {
+        match action(&mut self.loadshare.state) {
             Some(command) => self.send(command, cx),
             None => cx.notify(),
         }
@@ -271,31 +275,6 @@ impl RbxApp {
             Form::Groups => None,
         };
         cx.notify();
-    }
-
-    fn create_group(&mut self, cx: &mut Context<Self>) {
-        let command = self.loadshare.state.create_group();
-        self.send_some(command, cx);
-    }
-
-    fn join_group(&mut self, cx: &mut Context<Self>) {
-        let command = self.loadshare.state.join();
-        self.send_some(command, cx);
-    }
-
-    fn save_name(&mut self, cx: &mut Context<Self>) {
-        let command = self.loadshare.state.save_name();
-        self.send_some(command, cx);
-    }
-
-    fn leave_group(&mut self, cx: &mut Context<Self>) {
-        let command = self.loadshare.state.disconnect();
-        self.send_some(command, cx);
-    }
-
-    pub fn answer_loadshare(&mut self, yes: bool, cx: &mut Context<Self>) {
-        let command = self.loadshare.state.answer(yes);
-        self.send_some(command, cx);
     }
 
     fn copy_code(&mut self, cx: &mut Context<Self>) {
@@ -357,10 +336,7 @@ impl RbxApp {
             ItemAction::Pause => self.send(Command::Pause(id), cx),
             ItemAction::Pausing => {}
             ItemAction::Show => self.open_folder(Some(id), cx),
-            ItemAction::StopSharing => {
-                let command = self.loadshare.state.unshare(&id);
-                self.send_some(command, cx);
-            }
+            ItemAction::StopSharing => self.loadshare_do(|state| state.unshare(&id), cx),
         }
     }
 }
@@ -383,26 +359,9 @@ fn pick_save_folder(owner: isize) -> Vec<String> {
 
 // ── Page ─────────────────────────────────────────────────────────────────
 
-/// `.control-card` as LoadShare sizes it: 22px padding and 16px gaps.
-fn card_panel(border_color: u32, backdrop: &Backdrop) -> Panel {
-    Panel {
-        background: Some(backdrop.fill),
-        border: 3.,
-        border_color: Some(color(border_color)),
-        inset: vec![shadow(0., 0., 3., color(0x994d57)), shadow(0., 0., 6., color(0x763945))],
-        outer: vec![shadow(0., 0., 3., color(0x24131c)), shadow(5., 6., 0., color(0x190e15))],
-        record: Some(backdrop.area.clone()),
-        ..Default::default()
-    }
-}
-
-fn card_fill() -> Fill {
-    Fill::Gradient(120., color(0x88424d), color(0x65303d))
-}
-
 fn card(fit: Fit, backdrop: &Backdrop) -> gpui::Div {
     let (padding, gap) = fit.card();
-    card_panel(0xce6971, backdrop).div().flex().flex_col().gap(px(gap)).p(px(3. + padding))
+    backdrop.card(0xce6971).div().flex().flex_col().gap(px(gap)).p(px(3. + padding))
 }
 
 /// An `h2`: 26px artwork and a card title, 12px apart.
@@ -423,50 +382,25 @@ fn summary(words: &'static str) -> gpui::Div {
 }
 
 /// `.text-button`: optional artwork and a nudged label.
-fn text_button(id: &'static str, glyph: Option<Glyph>, words: &'static str, enabled: bool, backdrop: &Backdrop, cx: &mut Context<RbxApp>, on_click: impl Fn(&mut RbxApp, &mut Context<RbxApp>) + 'static) -> Stateful<gpui::Div> {
-    let element = div()
-        .id(ElementId::Name(id.into()))
-        .relative()
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .text_color(color(0xf3b4ab))
-        .children(glyph.map(|g| current_icon(g, 16.)))
-        .child(nudged(label(words)));
-    let element = fade_when_disabled(element, enabled, backdrop, vec![]);
-    clickable(track_hover(element, id, cx), enabled, cx, on_click)
-}
-
 pub fn page(app: &mut RbxApp, layout: Layout, cx: &mut Context<RbxApp>) -> AnyElement {
     app.loadshare.fit = Fit::of(layout);
+    let app = &*app;
     let hovered = app.hovered;
     let state = &app.loadshare.state;
     let connected = state.in_group();
-    let head = div()
-        .pt(px(2.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(20.))
-                .mt(px(6.))
-                .mb(px(28.))
-                .child(super::steamy::back_button(cx))
-                .child(crate::paint::shadowed_icon(icons::LOADSHARE, 60., color(colors::LOADSHARE_MARK), Some((3., 3., color(0x29151c)))))
-                .child(super::library::shadowed_text("LoadShare", layout.page_title(), color(colors::TEXT), color(colors::TITLE_SHADOW)).relative().top(px(2.))),
-        );
+    let mark = crate::paint::shadowed_icon(icons::LOADSHARE, 60., color(colors::LOADSHARE_MARK), Some((3., 3., color(0x29151c))));
+    let head = tool_heading(mark, "LoadShare", layout, cx);
     let mut body = div().flex().flex_col();
     if !state.live {
         body = body.child(callout(paragraph(model::NOT_LIVE)).max_w(px(P_MAX)));
     }
-    let body = match state.status.group.clone() {
+    let body = match &state.status.group {
         Some(group) => group_screen(app, group, hovered, cx, body),
         None => {
             let form = match state.form {
                 Form::Groups => saved_groups(app, hovered, cx),
-                Form::Create => create_form(app, hovered, cx),
-                Form::Join => join_form(app, hovered, cx),
+                Form::Create => create_form(app, cx),
+                Form::Join => join_form(app, cx),
             };
             body.child(form).children(app.loadshare.state.error.clone().map(action_error))
         }
@@ -501,15 +435,14 @@ fn action_error(message: String) -> gpui::Div {
 fn explanation(message: String, lost: bool) -> gpui::Div {
     let (reason, advice) = explain(&message);
     let advice = advice.map(|advice| {
-        let block = div().relative().mt(px(12.)).flex().flex_col().gap(px(10.));
-        let block = if lost {
-            block.pt(px(12.)).border_t(px(2.)).border_color(color(0xa8535c))
-        } else {
-            block.p(px(16.)).pl(px(20.)).bg(color(0x512733)).child(div().absolute().top_0().bottom_0().left_0().w(px(4.)).bg(color(0xffb19c)))
-        };
-        block
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
             .child(div().text_color(color(0xffb19c)).child(paragraph("What to do")))
-            .child(div().max_w(px(P_EXPLAIN)).child(paragraph(advice.to_owned())))
+            .child(div().max_w(px(P_EXPLAIN)).child(paragraph(advice.to_owned())));
+        // `.fast-send-advice` is a callout, ruled off instead inside a lost group's bar.
+        if lost { content.pt(px(12.)).border_t(px(2.)).border_color(color(0xa8535c)) } else { callout(content) }.mt(px(12.))
     });
     let column = div().min_w(px(0.)).flex().flex_col().child(div().max_w(px(P_EXPLAIN)).child(paragraph(reason.to_owned()))).children(advice);
     if lost { column } else { column.flex_1() }
@@ -673,48 +606,44 @@ fn registered(element: gpui::Div, input: &Entity<TextInput>, cx: &mut Context<Rb
     element
 }
 
-fn submit(id: &'static str, words: &'static str, busy_words: &'static str, busy: bool, hovered: Option<&'static str>, backdrop: &Backdrop, cx: &mut Context<RbxApp>, on_click: impl Fn(&mut RbxApp, &mut Context<RbxApp>) + 'static) -> Stateful<gpui::Div> {
+fn submit(id: &'static str, words: &'static str, busy_words: &'static str, app: &RbxApp, backdrop: &Backdrop, cx: &mut Context<RbxApp>, on_click: impl Fn(&mut RbxApp, &mut Context<RbxApp>) + 'static) -> Stateful<gpui::Div> {
+    let (busy, hovered) = (app.loadshare.state.busy(), app.hovered);
     let spinner = busy.then(|| chase(18., color(0xffe1ca)));
     icon_button(id, &PRIMARY, spinner, if busy { busy_words } else { words }, !busy, hovered, backdrop, cx, on_click)
 }
 
-fn create_form(app: &RbxApp, hovered: Option<&'static str>, cx: &mut Context<RbxApp>) -> AnyElement {
+fn create_form(app: &RbxApp, cx: &mut Context<RbxApp>) -> AnyElement {
     let state = &app.loadshare.state;
     let backdrop = Backdrop::new(card_fill());
     card(app.loadshare.fit, &backdrop)
         .child(form_heading(icon(icons::PLUS, 26., color(0xffd0b5)).into_any_element(), "Create group", cx))
         .child(summary("Send its code to invite people. Anyone in the group can invite others, and it goes on while you're away."))
         .child(registered(field("Group name", &app.loadshare.group_name, state.hints.group_name.clone(), None), &app.loadshare.group_name, cx))
-        .child(submit("ls-create-submit", "Create group", "Creating", state.busy(), hovered, &backdrop, cx, |app, cx| app.create_group(cx)))
+        .child(submit("ls-create-submit", "Create group", "Creating", app, &backdrop, cx, |app, cx| app.loadshare_do(LoadShareState::create_group, cx)))
         .into_any_element()
 }
 
-fn join_form(app: &RbxApp, hovered: Option<&'static str>, cx: &mut Context<RbxApp>) -> AnyElement {
+fn join_form(app: &RbxApp, cx: &mut Context<RbxApp>) -> AnyElement {
     let state = &app.loadshare.state;
     let backdrop = Backdrop::new(card_fill());
     card(app.loadshare.fit, &backdrop)
         .child(form_heading(icon(icons::WIFI, 26., color(0xffd0b5)).into_any_element(), "Join group", cx))
         .child(summary("Paste the code someone in the group sent you. There's no password: the code is the key."))
         .child(registered(field("Group code", &app.loadshare.code, state.hints.code.clone(), Some("Group codes start with rbx3-.")), &app.loadshare.code, cx))
-        .child(submit("ls-join-submit", "Join group", "Joining", state.busy(), hovered, &backdrop, cx, |app, cx| app.join_group(cx)))
+        .child(submit("ls-join-submit", "Join group", "Joining", app, &backdrop, cx, |app, cx| app.loadshare_do(LoadShareState::join, cx)))
         .into_any_element()
 }
 
-fn group_screen(app: &mut RbxApp, group: GroupStatus, hovered: Option<&'static str>, cx: &mut Context<RbxApp>, body: gpui::Div) -> gpui::Div {
-    let state = &app.loadshare.state;
+fn group_screen(app: &RbxApp, group: &GroupStatus, hovered: Option<&'static str>, cx: &mut Context<RbxApp>, body: gpui::Div) -> gpui::Div {
     let connected = group.phase == GroupPhase::Connected;
-    let downloads = state.status.downloads.clone();
-    let views = item_views(&group.items, &downloads, !connected);
-    let mut body = body.child(group_bar(app, &group, hovered, cx));
+    let views = item_views(&group.items, &app.loadshare.state.status.downloads, !connected);
+    let mut body = body.child(group_bar(app, group, hovered, cx));
     if connected {
-        body = body.child(share_panel(app, &group, hovered, cx).mt(px(16.)));
+        body = body.child(share_panel(app, group, hovered, cx).mt(px(16.)));
     }
     body = body.children(app.loadshare.state.error.clone().map(action_error));
     if connected || !views.is_empty() {
         body = body.child(items(app, &views, connected, cx));
-    }
-    if group.phase == GroupPhase::Connecting {
-        app.redraw_at(now_ms() - now_ms() % ANIMATION_STEP_MS + ANIMATION_STEP_MS, cx);
     }
     body
 }
@@ -731,7 +660,7 @@ fn group_bar(app: &RbxApp, group: &GroupStatus, hovered: Option<&'static str>, c
     let mark: AnyElement = match group.phase {
         GroupPhase::Connected => badge().into_any_element(),
         phase => div()
-            .size(px(38.))
+            .size(px(BAR_MARK))
             .flex_none()
             .flex()
             .items_center()
@@ -741,12 +670,12 @@ fn group_bar(app: &RbxApp, group: &GroupStatus, hovered: Option<&'static str>, c
             .into_any_element(),
     };
     let fit = app.loadshare.fit;
-    let copy = (group.phase == GroupPhase::Connected).then(|| copy_button(state.copied, hovered, &backdrop, cx));
-    let leave = text_button("ls-leave", Some(icons::CLOSE), leave_label(group.phase), true, &backdrop, cx, |app, cx| app.leave_group(cx));
+    let copy = (group.phase == GroupPhase::Connected).then(|| copy_button(state.copied, hovered, cx));
+    let leave = text_button("ls-leave", Some((icons::CLOSE, 16.)), leave_label(group.phase), true, &backdrop, cx, |app, cx| app.loadshare_do(LoadShareState::disconnect, cx)).flex_none();
     let bar = div()
         .flex()
         .items_center()
-        .gap(px(14.))
+        .gap(px(BAR_GAP))
         .child(mark)
         .child(
             div()
@@ -758,7 +687,7 @@ fn group_bar(app: &RbxApp, group: &GroupStatus, hovered: Option<&'static str>, c
         .child(div().flex_none().children(copy));
     // A grid in the web UI: at 800px the button takes a second row, right of the mark's column.
     let bar = if fit.stacked_bar {
-        div().flex().flex_col().gap(px(14.)).child(bar).child(div().flex().justify_end().pl(px(38. + 14.)).child(leave))
+        div().flex().flex_col().gap(px(BAR_GAP)).child(bar).child(div().flex().justify_end().pl(px(BAR_MARK + BAR_GAP)).child(leave))
     } else {
         bar.child(leave)
     };
@@ -773,20 +702,20 @@ fn group_bar(app: &RbxApp, group: &GroupStatus, hovered: Option<&'static str>, c
         .then_some(())
         .and(group.error.clone())
         .map(|error| div().flex().flex_col().items_start().mt(px(gap)).pt(px(12.)).border_t(px(2.)).border_color(color(0xa8535c)).text_color(color(0xffdac8)).child(explanation(error, true)));
-    card_panel(border, &backdrop).div().pt(px(3. + padding_y)).pr(px(3. + padding_x.0)).pb(px(3. + padding_y)).pl(px(3. + padding_x.1)).child(bar).children(lost)
+    backdrop.card(border).div().pt(px(3. + padding_y)).pr(px(3. + padding_x.0)).pb(px(3. + padding_y)).pl(px(3. + padding_x.1)).child(bar).children(lost)
 }
 
 /// The connected badge: four colour layers of one 19-grid drawing at 2x.
 fn badge() -> gpui::Div {
     div()
         .relative()
-        .size(px(38.))
+        .size(px(BAR_MARK))
         .flex_none()
         .children(icons::CONNECTED_BADGE.map(|(glyph, ink)| div().absolute().top_0().left_0().child(icon(glyph, 38., color(ink)))))
 }
 
 /// "Share code" and "Copied" share one cell, so the button keeps its width.
-fn copy_button(copied: bool, hovered: Option<&'static str>, backdrop: &Backdrop, cx: &mut Context<RbxApp>) -> Stateful<gpui::Div> {
+fn copy_button(copied: bool, hovered: Option<&'static str>, cx: &mut Context<RbxApp>) -> Stateful<gpui::Div> {
     let face = |glyph, size_px, words: &'static str, shown: bool| {
         div()
             .col_start(1)
@@ -799,14 +728,8 @@ fn copy_button(copied: bool, hovered: Option<&'static str>, backdrop: &Backdrop,
             .child(current_icon(glyph, size_px))
             .child(paragraph(words))
     };
-    let hover = hovered == Some("ls-copy");
-    let panel = Panel {
-        background: Some(Fill::Solid(color(if hover { SMALL.hover_background } else { SMALL.background }))),
-        border: 2.,
-        border_color: Some(color(SMALL.border_color)),
-        ..Default::default()
-    };
-    let element = panel
+    let element = SMALL
+        .panel(hovered == Some("ls-copy"))
         .div()
         .id("ls-copy")
         .grid()
@@ -815,7 +738,6 @@ fn copy_button(copied: bool, hovered: Option<&'static str>, backdrop: &Backdrop,
         .text_color(color(SMALL.text))
         .child(face(icons::SHARE, 13., "Share code", !copied))
         .child(face(icons::CHECK, 13., "Copied", copied));
-    let _ = backdrop;
     clickable(track_hover(element, "ls-copy", cx), true, cx, |app, cx| app.copy_code(cx))
 }
 
@@ -889,7 +811,7 @@ fn share_panel(app: &RbxApp, group: &GroupStatus, hovered: Option<&'static str>,
                 .child(icon(icons::DOWNLOAD, 20., color(0xf0c7bb)))
                 .child(div().flex_none().child(paragraph("Downloads go to")))
                 .child(folder_button)
-                .child(text_button("ls-change-folder", None, "Change", enabled, &backdrop, cx, |app, cx| app.pick(pick_save_folder, |mut paths| Command::SetSaveFolder(paths.remove(0)), cx))),
+                .child(text_button("ls-change-folder", None, "Change", enabled, &backdrop, cx, |app, cx| app.pick(pick_save_folder, |mut paths| Command::SetSaveFolder(paths.remove(0)), cx)).flex_none()),
         )
 }
 
@@ -1011,18 +933,18 @@ fn item_row(app: &RbxApp, view: &ItemView, cx: &mut Context<RbxApp>) -> AnyEleme
     });
     let narrow = app.loadshare.fit.narrow_items;
     let text_block = div().flex_1().min_w(px(0.)).child(name).child(div().text_color(color(0xf0c7bb)).child(paragraph(view.summary())));
-    let action = div().flex_none().children(item_button(app, view, cx));
+    let action = div().flex_none().children(item_button(app, view, &backdrop, cx));
     let head = if narrow {
         // The web UI's grid: the state takes a second row under the name, the button spans both.
         // An empty second row still keeps its 12px gap.
-        let first = div().flex().items_center().gap(px(12.)).min_w(px(0.)).child(direction(view, &colours)).child(text_block);
-        let left = div().flex_1().min_w(px(0.)).flex().flex_col().gap(px(12.)).child(first).child(div().pl(px(34. + 12.)).children(state));
-        div().flex().items_center().gap(px(12.)).min_w(px(0.)).child(left).child(action)
+        let first = div().flex().items_center().gap(px(ITEM_GAP)).min_w(px(0.)).child(direction(view, &colours)).child(text_block);
+        let left = div().flex_1().min_w(px(0.)).flex().flex_col().gap(px(ITEM_GAP)).child(first).child(div().pl(px(DIRECTION + ITEM_GAP)).children(state));
+        div().flex().items_center().gap(px(ITEM_GAP)).min_w(px(0.)).child(left).child(action)
     } else {
         div()
             .flex()
             .items_center()
-            .gap(px(12.))
+            .gap(px(ITEM_GAP))
             .min_w(px(0.))
             .child(direction(view, &colours))
             .child(text_block)
@@ -1051,28 +973,18 @@ fn item_row(app: &RbxApp, view: &ItemView, cx: &mut Context<RbxApp>) -> AnyEleme
         ),
         (None, None) => None,
     };
-    if view.download.is_some_and(|d| d.phase == "transferring") {
-        let now = now_ms();
-        app_redraw(app, now - now % 250 + 250, cx);
-    }
-    card_panel(border, &backdrop)
+    backdrop.card(border)
         .div()
         .flex_none()
         .flex()
         .flex_col()
         .gap(px(10.))
-        .py(px(3. + 14.))
-        .px(px(3. + 18.))
+        .py(px(3. + ITEM_PADDING.0))
+        .px(px(3. + ITEM_PADDING.1))
         .child(head)
         .children(meter)
         .children(stats)
         .into_any_element()
-}
-
-/// Stepped animations ask for a redraw; rendering borrows the app immutably, so it is deferred.
-fn app_redraw(_app: &RbxApp, due: u64, cx: &mut Context<RbxApp>) {
-    let entity = cx.entity();
-    cx.defer(move |cx| entity.update(cx, |app, cx| app.redraw_at(due, cx)));
 }
 
 /// The row's arrow: its colours say what is happening to the item.
@@ -1094,7 +1006,7 @@ fn direction(view: &ItemView, c: &Ink) -> impl IntoElement {
     Panel { background: Some(Fill::Solid(color(background))), inset: insets, outer: vec![ring], ..Default::default() }
         .div()
         .flex_none()
-        .size(px(34.))
+        .size(px(DIRECTION))
         .flex()
         .items_center()
         .justify_center()
@@ -1116,7 +1028,7 @@ fn meter(view: &ItemView, c: &Ink, phase: &str) -> impl IntoElement {
             window.paint_quad(fill(span, color(fill_ink)));
             if moving {
                 // `fast-send-flow`: a 10px glint every 96px, stepping 12px each quarter second.
-                let step = (now_ms() % 2000 / 250) as f32 * 12.;
+                let step = (now_ms() % 2000 / GLINT_STEP_MS) as f32 * 12.;
                 let mut x = step - 96.;
                 while px(x) < width {
                     window.paint_quad(fill(Bounds::new(point(span.left() + px(x), span.top() + px(2.)), size(px(10.), px(4.))), color(glint)));
@@ -1145,22 +1057,15 @@ fn meter(view: &ItemView, c: &Ink, phase: &str) -> impl IntoElement {
 }
 
 /// Download is a small button; every other row action is an icon key.
-fn item_button(app: &RbxApp, view: &ItemView, cx: &mut Context<RbxApp>) -> Option<AnyElement> {
+fn item_button(app: &RbxApp, view: &ItemView, backdrop: &Backdrop, cx: &mut Context<RbxApp>) -> Option<AnyElement> {
     let action = view.action()?;
     let id = view.id().to_owned();
     let key: SharedString = format!("item:{id}").into();
     let hover = app.loadshare.hovered.as_ref() == Some(&key);
     let enabled = action != ItemAction::Pausing;
     if action == ItemAction::Download {
-        let panel = Panel {
-            background: Some(Fill::Solid(color(if hover { SMALL.hover_background } else { SMALL.background }))),
-            border: 2.,
-            border_color: Some(color(SMALL.border_color)),
-            ..Default::default()
-        };
-        let element = panel.div().id(ElementId::Name(key.clone())).py(px(9. + 2.)).px(px(11. + 2.)).text_color(color(SMALL.text)).child(label("Download"));
-        let element = super::focus::focusable(hovered_by(element, key, cx), cx).cursor_pointer().active(|s| s.top(px(1.)));
-        return Some(element.on_click(cx.listener(move |app, _: &ClickEvent, _, cx| app.item_action(action, id.clone(), cx))).into_any_element());
+        let element = SMALL.panel(hover).div().id(ElementId::Name(key.clone())).py(px(9. + 2.)).px(px(11. + 2.)).text_color(color(SMALL.text)).child(label("Download"));
+        return Some(clickable(hovered_by(element, key, cx), true, cx, move |app, cx| app.item_action(action, id.clone(), cx)).into_any_element());
     }
     let (face, light, edge) = match action {
         ItemAction::Pause | ItemAction::Pausing => (0xffb19c, 0xffd0b5, 0xce6971),
@@ -1195,8 +1100,20 @@ fn item_button(app: &RbxApp, view: &ItemView, cx: &mut Context<RbxApp>) -> Optio
     let element = if enabled {
         super::focus::focusable(element, cx).cursor_pointer().on_click(cx.listener(move |app, _: &ClickEvent, _, cx| app.item_action(action, id.clone(), cx)))
     } else {
-        fade_when_disabled(element, false, &Backdrop::new(card_fill()), vec![]).cursor(gpui::CursorStyle::OperationNotAllowed)
+        fade_when_disabled(element, false, backdrop, vec![]).cursor(gpui::CursorStyle::OperationNotAllowed)
     };
     Some(element.into_any_element())
 }
 
+/// Reads the backend's status once and shows it if it changed; false once the app is gone.
+async fn poll_once(this: &gpui::WeakEntity<RbxApp>, cx: &mut gpui::AsyncApp) -> bool {
+    let Ok(version) = this.update(cx, |app, _| app.loadshare.state.version()) else { return false };
+    let service = cx.update(|cx| cx.global::<Services>().fast_send.clone());
+    let status = cx.background_executor().spawn(async move { service.status() }).await;
+    this.update(cx, |app, cx| {
+        if app.loadshare.state.polled(version, status) {
+            cx.notify();
+        }
+    })
+    .is_ok()
+}

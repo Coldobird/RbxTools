@@ -172,6 +172,7 @@ impl RbxApp {
 
     fn finish_reading(&mut self, generation: u64, result: Result<SteamStatus, Error>, cx: &mut Context<Self>) {
         self.background.reading = false;
+        let before = self.state.clone();
         let current = generation == self.background.status_generation && self.state.running.is_idle();
         let Some(grace) = self.background.grace.as_mut().filter(|_| current) else {
             return;
@@ -196,7 +197,10 @@ impl RbxApp {
             }
         }
         self.state.loading = false;
-        cx.notify();
+        // Most readings change nothing; only a change repaints.
+        if self.state != before {
+            cx.notify();
+        }
     }
 
     // ── Navigation ───────────────────────────────────────────────────────
@@ -401,7 +405,10 @@ impl RbxApp {
             let service = steam(cx);
             match blocking(cx, move || service.install_update()).await {
                 // The update helper replaces this executable once the app exits.
-                Ok(()) => Ok(cx.update(|cx| cx.quit())),
+                Ok(()) => {
+                    cx.update(|cx| cx.quit());
+                    Ok(())
+                }
                 Err(error) => {
                     this.update(cx, |app, cx| app.set_update(|update| update.error = Some(error.message().into()), cx))?;
                     Err(error.into())

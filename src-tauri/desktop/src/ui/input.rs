@@ -231,7 +231,7 @@ impl TextInput {
         self.content[offset..].chars().next().map_or(offset, |c| offset + c.len_utf8())
     }
 
-    fn from_utf16(&self, offset: usize) -> usize {
+    fn offset_from_utf16(&self, offset: usize) -> usize {
         let mut utf16 = 0;
         for (i, c) in self.content.char_indices() {
             if utf16 >= offset {
@@ -242,16 +242,16 @@ impl TextInput {
         self.content.len()
     }
 
-    fn to_utf16(&self, offset: usize) -> usize {
+    fn offset_to_utf16(&self, offset: usize) -> usize {
         self.content[..offset].encode_utf16().count()
     }
 
     fn range_from_utf16(&self, range: &Range<usize>) -> Range<usize> {
-        self.from_utf16(range.start)..self.from_utf16(range.end)
+        self.offset_from_utf16(range.start)..self.offset_from_utf16(range.end)
     }
 
     fn range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
-        self.to_utf16(range.start)..self.to_utf16(range.end)
+        self.offset_to_utf16(range.start)..self.offset_to_utf16(range.end)
     }
 
     /// Replaces `range` with as much of `new` as fits, and says how much went in.
@@ -310,7 +310,7 @@ impl EntityInputHandler for TextInput {
         let range = range.map(|r| self.range_from_utf16(&r)).or(self.marked.clone()).unwrap_or(self.selected.clone());
         let inserted = self.splice(range.clone(), new);
         self.marked = (inserted > 0).then(|| range.start..range.start + inserted);
-        let start = self.to_utf16(range.start);
+        let start = self.offset_to_utf16(range.start);
         let length = self.content[range.start..range.start + inserted].encode_utf16().count();
         self.selected = selected
             .map(|s| self.range_from_utf16(&(start + s.start.min(length)..start + s.end.min(length))))
@@ -331,7 +331,7 @@ impl EntityInputHandler for TextInput {
     fn character_index_for_point(&mut self, at: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
         let local = self.last_bounds?.localize(&at)?;
         let index = self.last_line.as_ref()?.closest_index_for_x(local.x + self.scroll);
-        Some(self.to_utf16(index))
+        Some(self.offset_to_utf16(index))
     }
 }
 

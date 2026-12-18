@@ -3,17 +3,17 @@
 
 use super::{
     layout::{half_column, Layout},
-    widgets::{clickable, nudged, track_hover, IconPlace},
+    widgets::{card_fill, card_panel, clickable, nudged, page_title, track_hover, IconPlace},
     RbxApp,
 };
 use crate::model::state::{AppState, Page};
 use crate::{
-    assets, icons,
-    paint::{bitmap, icon, raster, shadow, shadowed_icon, Fill, Panel},
+    icons,
+    paint::{icon, raster, shadowed_icon, Fill},
     paragraph::paragraph,
     theme::*,
 };
-use gpui::{div, prelude::*, px, AnyElement, BoxShadow, Context, ElementId, Hsla};
+use gpui::{div, prelude::*, px, AnyElement, BoxShadow, Context, ElementId};
 
 const GRID_GAP: f32 = 22.;
 const CARD_HEIGHT: f32 = 290.;
@@ -30,7 +30,7 @@ pub fn page(state: &AppState, layout: Layout, hovered: Option<&'static str>, cx:
         Page::Steamy,
         column,
         stacked,
-        bitmap(assets::steamy_friends_mark(), 60., 60., Some(color(colors::STEAM_MARK)), Some((3., 3., color(0x29151c)))).into_any_element(),
+        super::steamy::steam_mark().into_any_element(),
         "Steamy Friends",
         "Restart Steam or briefly pause its network connection.",
         [(icons::RESTART, "Restart Steam"), (icons::WIFI, "Network control")],
@@ -57,7 +57,7 @@ pub fn page(state: &AppState, layout: Layout, hovered: Option<&'static str>, cx:
                 .items_center()
                 .min_h(px(56.))
                 .mb(px(28.))
-                .child(shadowed_text("Tool Library", layout.page_title(), color(colors::TEXT), color(colors::TITLE_SHADOW))),
+                .child(page_title("Tool Library", layout)),
         )
         .child(
             // `grid-auto-rows: 1fr`: every row as tall as the tallest card.
@@ -89,16 +89,6 @@ fn art_status(state: &AppState) -> AnyElement {
         .into_any_element()
 }
 
-/// Text over a hard `text-shadow: dx dy 0` copy of itself.
-pub fn shadowed_text(label: &'static str, role: Type, ink: Hsla, shade: Hsla) -> gpui::Div {
-    text(div(), role)
-        .relative()
-        .text_color(ink)
-        .whitespace_nowrap()
-        .child(text(div(), role).absolute().top(px(3.)).left(px(3.)).text_color(shade).child(label))
-        .child(div().relative().child(label))
-}
-
 #[allow(clippy::too_many_arguments)]
 fn tool_card(
     id: &'static str,
@@ -117,18 +107,11 @@ fn tool_card(
     let background = if hovered == Some(id) {
         Fill::Solid(color(0x87414b))
     } else {
-        Fill::Gradient(120., color(0x88424d), color(0x65303d))
+        card_fill()
     };
     let ink = color(colors::CARD_TEXT);
     let orbit = if stacked { 96. } else { 116. };
-    let card = Panel {
-        background: Some(background),
-        border: 3.,
-        border_color: Some(color(0xce6971)),
-        inset: vec![shadow(0., 0., 3., color(0x994d57)), shadow(0., 0., 6., color(0x763945))],
-        outer: vec![shadow(0., 0., 3., color(0x24131c)), shadow(5., 6., 0., color(0x190e15))],
-        ..Default::default()
-    }
+    let card = card_panel(background, 0xce6971)
     .div()
     .id(ElementId::Name(id.into()))
     .w(px(width))
@@ -218,7 +201,7 @@ fn tool_card(
 /// through the corners).
 fn art_grid(w: u32, h: u32, x: u32, y: u32) -> [u8; 4] {
     let line = 10. / 255.;
-    let layers = [x % 20 == 0, y % 20 == 0].iter().filter(|on| **on).count() as i32;
+    let layers = x.is_multiple_of(20) as i32 + y.is_multiple_of(20) as i32;
     if layers == 0 {
         return [0; 4];
     }

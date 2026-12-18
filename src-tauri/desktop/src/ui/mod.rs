@@ -289,7 +289,7 @@ impl RbxApp {
             (Some(icon), _) => Some((icon, now)),
             (None, _) => None,
         };
-        let Some((icon, since)) = self.sidebar_icon.filter(|(icon, _)| expires(*icon)) else {
+        let Some((_, since)) = self.sidebar_icon.filter(|(icon, _)| expires(*icon)) else {
             return 1.;
         };
         let age = now - since;
@@ -301,7 +301,6 @@ impl RbxApp {
             4000..5000 => {
                 // A continuous fade: redraw every frame until it ends.
                 self.redraw_at(now + 16, cx);
-                let _ = icon;
                 1. - (age - 4000) as f32 / 1000.
             }
             _ => 0.,
@@ -316,9 +315,12 @@ impl Render for RbxApp {
         let layout = layout::Layout { width: viewport_width, height: f32::from(viewport.height) };
         let tool_icon = self.state.tool_icon();
         let animated = [tool_icon, self.state.restart_icon(), self.state.network_icon()].into_iter().flatten().any(StatusIcon::is_animated);
-        if animated {
-            let now = now_ms();
-            self.redraw_at(now - now % ANIMATION_STEP_MS + ANIMATION_STEP_MS, cx);
+        // Every stepped animation on screen asks for its next step here.
+        let now = now_ms();
+        let next = |step: u64| now - now % step + step;
+        let loadshare = (self.state.page == Page::LoadShare).then(|| self.loadshare.next_frame(next)).flatten();
+        if let Some(due) = animated.then(|| next(ANIMATION_STEP_MS)).into_iter().chain(loadshare).min() {
+            self.redraw_at(due, cx);
         }
         let sidebar_opacity = self.sidebar_icon_opacity(tool_icon, cx);
         focus::begin_frame(cx);
