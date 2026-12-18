@@ -1,14 +1,10 @@
 //! The Tauri application: window, plugins, commands, and shutdown.
 
 mod commands;
-mod preferences;
-mod service;
-mod steam_control;
 
-use crate::{addons, timings, update};
-use preferences::PreferencesStore;
-use service::AppService;
-use steam_control::LocalSteam;
+use crate::addons;
+use rbx_core::app::{AppService, LocalSteam, PreferencesStore};
+use rbx_core::{timings, update};
 use tauri::{webview::PageLoadEvent, Manager, RunEvent};
 
 /// Builds and runs the app until its window closes.

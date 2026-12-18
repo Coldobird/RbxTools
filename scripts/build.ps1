@@ -36,7 +36,7 @@ foreach ($rbxItem in @('package.json','package-lock.json','tsconfig.json','vite.
 }
 $rbxNative = Join-Path $rbxCache 'src-tauri'
 New-Item -ItemType Directory -Path $rbxNative -Force | Out-Null
-foreach ($rbxItem in @('Cargo.toml','Cargo.lock','build.rs','app.manifest','tauri.conf.json','capabilities','src','icons','examples')) {
+foreach ($rbxItem in @('Cargo.toml','Cargo.lock','build.rs','app.manifest','tauri.conf.json','capabilities','src','icons','core')) {
     $rbxPath = Join-Path $rbxSource ('src-tauri\' + $rbxItem)
     if (Test-Path -LiteralPath $rbxPath) { Sync-RbxSource $rbxPath (Join-Path $rbxNative $rbxItem) }
 }
@@ -64,7 +64,7 @@ try {
             if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed.' }
             & npm.cmd test
             if ($LASTEXITCODE -ne 0) { throw 'Frontend tests failed.' }
-            & cargo check --manifest-path src-tauri/Cargo.toml
+            & cargo check --workspace --manifest-path src-tauri/Cargo.toml
         }
         'build' {
             & npm.cmd run desktop:build

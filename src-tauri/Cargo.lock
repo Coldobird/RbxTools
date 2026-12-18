@@ -2918,7 +2918,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
-name = "rbx-tools"
+name = "rbx-core"
 version = "0.2.47"
 dependencies = [
  "cc",
@@ -2929,13 +2929,21 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
+ "tungstenite",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rbx-tools"
+version = "0.2.47"
+dependencies = [
+ "rbx-core",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
- "tempfile",
- "tungstenite",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

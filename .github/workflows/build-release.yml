@@ -63,7 +63,9 @@ jobs:
 
       - name: Test native code
         # Reuse Tauri's release dependencies and embedded frontend before publishing.
-        run: cargo test --release --manifest-path src-tauri/Cargo.toml --lib --features tauri/custom-protocol
+        run: |
+          cargo test --release --manifest-path src-tauri/Cargo.toml --lib --features tauri/custom-protocol
+          cargo test --release --manifest-path src-tauri/Cargo.toml -p rbx-core --lib
 
       - name: Collect portable executable
         shell: pwsh

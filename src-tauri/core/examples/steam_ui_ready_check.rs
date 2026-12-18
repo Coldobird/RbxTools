@@ -1,7 +1,7 @@
 //! Read-only live check of the UI-readiness detector used after a restart.
 //! Run while Steam is starting or already open; never launches or closes Steam.
 //! Usage: steam_ui_ready_check <steam.exe>
-use rbx_tools_lib::diagnostics::{SteamExecutable, SteamUi};
+use rbx_core::diagnostics::{SteamExecutable, SteamUi};
 use std::{path::Path, time::Instant};
 
 fn main() {

@@ -130,10 +130,13 @@ Frontend (`src/`). Imports only point down: `ui` → `app` → `platform` and `t
 
 UI tests (`tests/ui/`) drive the app through `support/` page objects (`SteamyFriendsPage`, `TestViewPanel`), a `MockDesktop` backend, and an `InkMeter` that measures drawn pixels.
 
-Backend (`src-tauri/src/`). Every operation fails with one `Error` type (`error.rs`): a kind the interface reacts to, plus a message for the user.
+Desktop shell (`src-tauri/src/`): the Tauri builder, the commands the web interface calls, and add-on registration. It holds no backend logic.
 
-- `app/`: the Tauri builder and commands; `AppService` (status, network pause, restart, update) over the `SteamControl` trait, with `LocalSteam` as the real Steam; and `PreferencesStore`.
-- `steam/`: `SteamExecutable` (a validated `steam.exe`), `SteamInstallation` (finding Steam), `WindowsPath`, `SteamProcesses`, `SteamUi` (window readiness), `SteamRestarter` with an unelevated Explorer launcher, `OfflineSwitch` over Steam's `DevTools` endpoint, and `LoginChecker` with its isolated `LoginHelper` process. Only the diagnostics examples reach it from outside, through `rbx_tools_lib::diagnostics`.
+Backend (`src-tauri/core/`, the `rbx-core` crate, free of any UI toolkit). The shell and its workspace share one version (`[workspace.package]` in `src-tauri/Cargo.toml`). Every operation fails with one `Error` type (`error.rs`): a kind the interface reacts to, plus a message for the user.
+
+- `app/`: `AppService` (status, network pause, restart, update) over the `SteamControl` trait, with `LocalSteam` as the real Steam; and `PreferencesStore`.
+- `addons/fast_send/`: LoadShare's `FastSendService`.
+- `steam/`: `SteamExecutable` (a validated `steam.exe`), `SteamInstallation` (finding Steam), `WindowsPath`, `SteamProcesses`, `SteamUi` (window readiness), `SteamRestarter` with an unelevated Explorer launcher, `OfflineSwitch` over Steam's `DevTools` endpoint, and `LoginChecker` with its isolated `LoginHelper` process. Only the diagnostics examples reach it from outside, through `rbx_core::diagnostics` (`core/examples/`).
 - `update/`: `UpdateCheck`, `GitHubReleases`, `ExpectedFile` verification, `Installer`, the `StagingFolder` handoff, `UpdateHelper`, and the post-update `complete_startup`.
 - `win32.rs`, `busy_flag.rs`, `poll.rs`, `timings.rs`: shared Win32 wrappers, the "already running" guard, waiting with a deadline, and the timing log.
 - `src-tauri/app.manifest`: runs as the current user (`asInvoker`), DPI awareness and Common Controls v6.

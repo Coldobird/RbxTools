@@ -5,10 +5,9 @@
 //! Downloads connect straight to the member sharing the item, over eight
 //! parallel encrypted links, and resume where they stopped.
 //!
-//! The app touches it only through [`FastSendService`] and its commands.
+//! The app touches it only through [`FastSendService`].
 
 mod code;
-pub mod commands;
 mod download;
 mod firewall;
 mod group;

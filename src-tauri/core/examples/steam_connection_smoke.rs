@@ -1,6 +1,6 @@
 //! Read-only live check of the login helper's timeout. Never initializes a game.
 //! Usage: steam_connection_smoke <steam.exe> <events.jsonl> <seconds>
-use rbx_tools_lib::{
+use rbx_core::{
     diagnostics::{LoginChecker, LoginHelper, SteamExecutable},
     Error,
 };

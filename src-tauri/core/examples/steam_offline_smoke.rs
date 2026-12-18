@@ -1,6 +1,6 @@
 //! Opt-in live check of the app's offline/online switching.
 //! Usage: steam_offline_smoke <steam.exe> [cycles=3] [offline_s=20]
-use rbx_tools_lib::{
+use rbx_core::{
     diagnostics::{LoginChecker, LoginHelper, OfflineSwitch, SteamExecutable},
     Error,
 };

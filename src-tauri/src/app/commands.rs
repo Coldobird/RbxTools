@@ -1,8 +1,8 @@
 //! The commands the interface can invoke. Each runs its blocking work off the
 //! async runtime and delegates to [`AppService`], the updater, or the timing log.
 
-use super::service::{AppService, Status};
-use crate::{timings, update::UpdateCheck, Error};
+use rbx_core::app::{AppService, Status};
+use rbx_core::{timings, update::UpdateCheck, Error};
 use std::path::Path;
 use tauri::{ipc::Channel, AppHandle, Manager};
 

@@ -1,7 +1,7 @@
 //! The LoadShare commands the interface can invoke.
 
-use super::{FastSendService, FastSendStatus};
-use crate::Error;
+use rbx_core::addons::fast_send::{FastSendService, FastSendStatus};
+use rbx_core::Error;
 use tauri::{AppHandle, Manager};
 
 #[tauri::command]
