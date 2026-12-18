@@ -49,9 +49,9 @@ impl Type {
     pub const VERSION: Type = Type { family: "RBX Cartridge", size: 8., line_height: 16., weight: 400. };
     /// Dialog footnotes: the classic 8/16 face with the shared 1px tracking.
     pub const FOOTNOTE: Type = Type { family: "RBX Cartridge Tracked", size: 8., line_height: 16., weight: 400. };
-    /// Toast messages: body type on a 16px line (`line-height: 1.6`).
     /// A form field's label (`.fast-send-field label`): the body face at semibold.
     pub const FIELD_LABEL: Type = Type { weight: 600., ..Type::BODY };
+    /// Toast messages: body type on a 16px line (`line-height: 1.6`).
     pub const TOAST: Type = Type { line_height: 16., ..Type::BODY };
 }
 

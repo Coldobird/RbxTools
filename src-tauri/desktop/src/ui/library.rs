@@ -132,7 +132,7 @@ fn tool_card(
             .flex()
             .items_center()
             .justify_center()
-            .child(raster("art-grid", art_grid).absolute().top_0().left_0().size_full())
+            .child(raster("art-grid", |w, h| image::RgbaImage::from_fn(w, h, |x, y| image::Rgba(art_grid(w, h, x, y)))).absolute().top_0().left_0().size_full())
             .child(
                 div()
                     .relative()

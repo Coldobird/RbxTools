@@ -4,7 +4,7 @@ use gpui::App;
 use image::RgbaImage;
 use std::{borrow::Cow, sync::OnceLock};
 
-/// Every font in `assets/fonts/ttf`, deflated by build.rs.
+/// The fonts the text roles use, deflated by build.rs.
 const FONTS: &[&[u8]] = include!(concat!(env!("OUT_DIR"), "/fonts.rs"));
 
 pub fn load_fonts(cx: &mut App) {

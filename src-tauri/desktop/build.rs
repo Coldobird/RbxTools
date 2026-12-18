@@ -1,4 +1,4 @@
-//! Embeds the fonts (deflated) and, on Windows, the icon and version
+//! Embeds the fonts theme.rs names (deflated) and, on Windows, the icon and version
 //! information. GPUI embeds the manifest (asInvoker, per-monitor DPI v2 and
 //! Common Controls v6, as `../app.manifest` for the Tauri build).
 
@@ -9,9 +9,16 @@ fn main() {
     let fonts = PathBuf::from("../../assets/fonts/ttf");
     println!("cargo:rerun-if-changed={}", fonts.display());
     let mut list = String::from("&[\n");
-    let mut names: Vec<_> = fs::read_dir(&fonts).unwrap().map(|entry| entry.unwrap().path()).collect();
-    names.sort();
-    for path in names.into_iter().filter(|path| path.extension().is_some_and(|ext| ext == "ttf")) {
+    // The faces `Type` uses; the rest of assets/fonts/ttf would only cost startup and memory.
+    let used = [
+        "rbx-cartridge.ttf",
+        "rbx-cartridge-tracked.ttf",
+        "rbx-cartridge-10-tracked.ttf",
+        "rbx-cartridge-10-semibold-tracked.ttf",
+        "rbx-cartridge-18-semibold.ttf",
+        "rbx-cartridge-26-semibold.ttf",
+    ];
+    for path in used.map(|name| fonts.join(name)) {
         let packed = out.join(path.file_name().unwrap()).with_extension("ttf.z");
         fs::write(&packed, miniz_oxide::deflate::compress_to_vec(&fs::read(&path).unwrap(), 10)).unwrap();
         list += &format!("    include_bytes!({:?}),\n", packed.display().to_string());

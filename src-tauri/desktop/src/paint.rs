@@ -195,10 +195,10 @@ pub fn bitmap(
     .flex_shrink_0()
 }
 
-/// An element painted from a per-pixel function at device resolution, drawn
-/// 1:1 so no texture filtering blurs it. `pixel(w, h, x, y)` gives straight
-/// RGBA for device pixel (x, y) of a w x h box; images are cached per size.
-pub fn raster(key: &'static str, pixel: fn(u32, u32, u32, u32) -> [u8; 4]) -> gpui::Canvas<()> {
+/// An element painted from an image drawn at device resolution, 1:1 so no
+/// texture filtering blurs it. `render(w, h)` gives the straight RGBA image
+/// for a w x h box; images are cached per size.
+pub fn raster(key: &'static str, render: fn(u32, u32) -> RgbaImage) -> gpui::Canvas<()> {
     canvas(|_, _, _| {}, move |bounds, _, window, _| {
         let (device, scale) = snapped(bounds, window);
         let (w, h) = (device.size.width as u32, device.size.height as u32);
@@ -210,10 +210,9 @@ pub fn raster(key: &'static str, pixel: fn(u32, u32, u32, u32) -> [u8; 4]) -> gp
             match cache.get(key) {
                 Some((cw, ch, image)) if (*cw, *ch) == (w, h) => image.clone(),
                 _ => {
-                    let buffer = RgbaImage::from_fn(w, h, |x, y| {
-                        let [r, g, b, a] = pixel(w, h, x, y);
-                        image::Rgba([b, g, r, a])
-                    });
+                    let mut buffer = render(w, h);
+                    // GPUI takes BGRA.
+                    buffer.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
                     let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
                     cache.insert(key, (w, h, image.clone()));
                     image
