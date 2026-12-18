@@ -253,6 +253,7 @@ impl RbxApp {
         }
         self.state = AppState::initial(!self.state.test_view);
         self.loadshare.reset(!self.state.test_view);
+        self.test_panel = super::testpanel::TestPanel::new(self.test_panel.shown);
         self.loadshare_shown(false, cx);
         self.start(cx);
         cx.notify();

@@ -1,6 +1,7 @@
 //! The window: sidebar, current page, the landscape behind them, notices and dialogs.
 
 mod controller;
+mod focus;
 mod input;
 mod landscape;
 mod library;
@@ -8,6 +9,7 @@ mod loadshare;
 mod modal;
 mod sidebar;
 mod steamy;
+mod testpanel;
 mod toasts;
 mod widgets;
 
@@ -45,7 +47,7 @@ const MIDPOINT_BIAS: f32 = 1. / 32.;
 /// Steps of the restart spin; the spinner's steps are twice as long.
 const ANIMATION_STEP_MS: u64 = 150;
 
-actions!(rbx_tools, [Dismiss, ToggleTestView]);
+actions!(rbx_tools, [Dismiss, ToggleTestView, FocusNext, FocusPrevious]);
 
 /// The backend services, shared by every view.
 pub struct Services {
@@ -61,6 +63,8 @@ impl Global for Services {}
 /// file and quits (needs the `screenshot` feature).
 pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<std::path::PathBuf>) {
     // `--scene keys=...`: keystrokes a screenshot types first, space-separated (`shift-a`, `backspace`).
+    // Screenshots hide the test panel, as the web captures do, unless `--scene panel=shown`.
+    let show_panel = screenshot.is_none() || scenes.iter().any(|(name, value)| name == "panel" && value == "shown");
     let keys: Vec<String> = scenes.iter().filter(|(name, _)| name == "keys").flat_map(|(_, value)| value.split(' ').map(str::to_owned)).collect();
     gpui_platform::application().run(move |cx: &mut App| {
         timings::mark("app.setup.start");
@@ -76,7 +80,12 @@ pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<st
         assets::load_fonts(cx);
         // Grayscale keeps the pixel fonts' edges whole at their native sizes.
         cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
-        cx.bind_keys([KeyBinding::new("escape", Dismiss, None), KeyBinding::new("ctrl-shift-t", ToggleTestView, None)]);
+        cx.bind_keys([
+            KeyBinding::new("escape", Dismiss, None),
+            KeyBinding::new("ctrl-shift-t", ToggleTestView, None),
+            KeyBinding::new("tab", FocusNext, None),
+            KeyBinding::new("shift-tab", FocusPrevious, None),
+        ]);
         input::bind_keys(cx);
         timings::mark("app.setup.end");
 
@@ -106,7 +115,7 @@ pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<st
             let window = cx.update(move |cx| {
                 cx.open_window(options, move |window, cx| {
                     let mut state = AppState::initial(test_view);
-                    for (name, value) in scenes.iter().filter(|(name, _)| test_view && !name.starts_with("loadshare") && name != "keys") {
+                    for (name, value) in scenes.iter().filter(|(name, _)| test_view && !name.starts_with("loadshare") && name != "keys" && name != "panel") {
                         if let Err(error) = crate::model::testview::apply(&mut state, name, value) {
                             eprintln!("{error}");
                         }
@@ -124,6 +133,8 @@ pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<st
                         let loadshare = loadshare::LoadShare::new(!test_view, window, cx);
                         let mut app = RbxApp {
                             loadshare,
+                            test_panel: testpanel::TestPanel::new(show_panel),
+                            dialog_focus: focus::DialogFocus::default(),
                             state,
                             hovered: None,
                             background: Background::default(),
@@ -162,6 +173,21 @@ async fn save_screenshot(window: gpui::WindowHandle<RbxApp>, path: std::path::Pa
     let _ = window.update(cx, |_, window, _| window.resize(size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1))));
     cx.background_executor().timer(Duration::from_millis(500)).await;
     for key in keys {
+        // `click:x,y` presses and releases the left button there.
+        if let Some((x, y)) = key.strip_prefix("click:").and_then(|at| at.split_once(',')) {
+            let position = gpui::point(px(x.parse().unwrap_or(0.)), px(y.parse().unwrap_or(0.)));
+            let modifiers = gpui::Modifiers::default();
+            let events = [
+                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position, pressed_button: None, modifiers }),
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { button: gpui::MouseButton::Left, position, modifiers, click_count: 1, first_mouse: false }),
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button: gpui::MouseButton::Left, position, modifiers, click_count: 1 }),
+            ];
+            for event in events {
+                let _ = cx.update_window(window.into(), |_, window, cx| window.dispatch_event(event, cx));
+                cx.background_executor().timer(Duration::from_millis(30)).await;
+            }
+            continue;
+        }
         let source: &'static str = Box::leak(key.into_boxed_str());
         match gpui::Keystroke::parse(source) {
             Ok(keystroke) => {
@@ -205,6 +231,8 @@ pub fn window_is_minimized(hwnd: isize) -> bool {
 pub struct RbxApp {
     pub(crate) state: AppState,
     loadshare: loadshare::LoadShare,
+    test_panel: testpanel::TestPanel,
+    dialog_focus: focus::DialogFocus,
     /// The hovered control's id; boxes painted by `Panel` change colour on hover.
     pub(crate) hovered: Option<&'static str>,
     background: Background,
@@ -276,6 +304,8 @@ impl Render for RbxApp {
             self.redraw_at(now - now % ANIMATION_STEP_MS + ANIMATION_STEP_MS, cx);
         }
         let sidebar_opacity = self.sidebar_icon_opacity(tool_icon, cx);
+        focus::begin_frame(cx);
+        focus::enter(focus::Region::Page, cx);
         let hovered = self.hovered;
         let page = match self.state.page {
             Page::Library => library::page(&self.state, workspace_width, hovered, cx).into_any_element(),
@@ -283,12 +313,20 @@ impl Render for RbxApp {
             Page::LoadShare => loadshare::page(self, f32::from(viewport.height), cx),
         };
         self.sync_loadshare_fields(window, cx);
+        focus::enter(focus::Region::Dialog, cx);
         let modal = match (&self.loadshare.state.confirm, self.state.modal) {
             (Some(confirm), _) => Some(modal::confirm_layer(self, &confirm.clone(), viewport_width, cx).into_any_element()),
             (None, Some(modal)) => Some(modal::layer(self, modal, viewport_width, cx).into_any_element()),
             (None, None) => None,
         };
+        focus::enter(focus::Region::Toasts, cx);
         let toasts = toasts::stack(self, viewport_width, cx);
+        focus::enter(focus::Region::Panel, cx);
+        let test_panel = testpanel::panel(self, viewport_width, cx);
+        focus::enter(focus::Region::Sidebar, cx);
+        let sidebar = sidebar::sidebar(&self.state, tool_icon.map(|icon| (icon, sidebar_opacity)), hovered, cx);
+        let modal_open = modal.is_some();
+        self.dialog_focus.update(modal_open, "modal-close", window, cx);
         let content = div()
             .absolute()
             // A fraction of the window, because GPUI pre-rounds absolute lengths.
@@ -316,14 +354,18 @@ impl Render for RbxApp {
                             .child(page),
                     ),
             )
-            .child(sidebar::sidebar(&self.state, tool_icon.map(|icon| (icon, sidebar_opacity)), hovered, cx))
+            .child(sidebar)
             .children(toasts)
-            .children(modal);
+            .children(modal)
+            // `z-index: 60`: the panel stays above dialogs.
+            .children(test_panel);
         div()
             .id("app")
             .track_focus(&self.focus)
             .on_action(cx.listener(|app, _: &Dismiss, _, cx| app.dismiss_modal(cx)))
             .on_action(cx.listener(|app, _: &ToggleTestView, _, cx| app.toggle_test_view(cx)))
+            .on_action(cx.listener(|_, _: &FocusNext, window, cx| focus::step(true, window, cx)))
+            .on_action(cx.listener(|_, _: &FocusPrevious, window, cx| focus::step(false, window, cx)))
             .size_full()
             .relative()
             .bg(color(colors::PAGE))

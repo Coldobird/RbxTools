@@ -2,7 +2,7 @@
 //! (`ModalFrame.tsx`, `SettingsModal.tsx`, `UpdateModal.tsx`, `ForceRestartModal.tsx`).
 
 use super::{
-    widgets::{button, clickable, fade_when_disabled, Backdrop, MODAL_SECONDARY, PRIMARY, SMALL},
+    widgets::{button, clickable_unfocused, fade_when_disabled, Backdrop, MODAL_SECONDARY, PRIMARY, SMALL},
     RbxApp, SCROLLBAR_GUTTER,
 };
 use crate::{
@@ -71,7 +71,9 @@ fn frame(
         .justify_center()
         .text_color(color(0xffcfbc))
         .child(current_icon(icons::CLOSE, 19.));
-    let close = clickable(fade_when_disabled(close, can_close, backdrop, vec![]), can_close, cx, on_close);
+    let close = close.focus_visible(|style| style.text_color(color(0xfff1d4)));
+    let close = if can_close { super::focus::focusable_underlined(close, cx) } else { close };
+    let close = clickable_unfocused(fade_when_disabled(close, can_close, backdrop, vec![]), can_close, cx, on_close);
     let dialog = text(
         Panel {
             background: Some(backdrop.fill),
@@ -89,7 +91,8 @@ fn frame(
     .max_w_full()
     .p(px(3. + 24.))
     .text_color(color(colors::TEXT))
-    .on_mouse_down_out(cx.listener(move |app, _, _, cx| dismiss(app, cx)))
+    // Presses inside the dialog stay here; the backdrop dismisses on the rest.
+    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
     .child(close)
     .children(body);
     // `position: fixed; inset: 0` spans the viewport less the reserved scrollbar gutter.
@@ -107,6 +110,8 @@ fn frame(
         .justify_center()
         // shortcut: the web backdrop also blurs the window 6px; GPUI has no backdrop filter, so it only dims.
         .bg(rgba(0x080b0acc))
+        // The test panel above occludes the backdrop, so its clicks never dismiss (`ignoreFocusFrom`).
+        .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |app, _, _, cx| dismiss(app, cx)))
         .child(dialog)
 }
 
@@ -177,6 +182,11 @@ fn settings(app: &RbxApp, backdrop: &Backdrop, cx: &mut Context<RbxApp>) -> Vec<
             button("browse", &SMALL, "Browse", enabled, hovered, backdrop, cx, |app, cx| app.choose_steam_executable(cx)).into_any_element(),
         ),
         // LoadShare's row (`FastSendSettings.tsx`): the name the others see.
+        {
+            let handle = gpui::Focusable::focus_handle(app.loadshare.name.read(cx), cx);
+            super::focus::register(&handle, cx);
+            gpui::Empty.into_any_element()
+        },
         setting_row_in(
             "LoadShare name".into(),
             loadshare.hints.name.clone().unwrap_or_else(|| "The others in your groups see this.".into()),

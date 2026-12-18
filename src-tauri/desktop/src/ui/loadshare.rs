@@ -539,6 +539,7 @@ fn group_row(app: &RbxApp, id: String, name: String, cx: &mut Context<RbxApp>) -
         .child(icon(icons::LOADSHARE, 20., color(0xffd0b5)))
         .child(div().flex_1().min_w(px(0.)).truncate().child(name.clone()));
     let row = hovered_by(row, key.clone(), cx);
+    let row = if enabled { super::focus::focusable(row, cx) } else { row };
     let row = if enabled {
         let pick = id.clone();
         row.cursor_pointer()
@@ -567,6 +568,7 @@ fn group_row(app: &RbxApp, id: String, name: String, cx: &mut Context<RbxApp>) -
         .when(!show_forget, |d| d.invisible())
         .child(current_icon(icons::CLOSE, 16.));
     let forget = hovered_by(forget, forget_key, cx);
+    let forget = if forget_enabled { super::focus::focusable(forget, cx).focus_visible(|d| d.visible()) } else { forget };
     let forget = if forget_enabled {
         let forget_id = id.clone();
         forget.cursor_pointer().on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
@@ -627,6 +629,13 @@ fn field(caption: &'static str, input: &Entity<TextInput>, hint: Option<String>,
         .children(note.map(|(words, ink)| div().text_color(color(ink)).child(paragraph(words))))
 }
 
+/// Records a text field in tab order where it is placed.
+fn registered(element: gpui::Div, input: &Entity<TextInput>, cx: &mut Context<RbxApp>) -> gpui::Div {
+    let handle = input.read(cx).focus_handle(cx);
+    super::focus::register(&handle, cx);
+    element
+}
+
 fn submit(id: &'static str, words: &'static str, busy_words: &'static str, busy: bool, hovered: Option<&'static str>, backdrop: &Backdrop, cx: &mut Context<RbxApp>, on_click: impl Fn(&mut RbxApp, &mut Context<RbxApp>) + 'static) -> Stateful<gpui::Div> {
     let spinner = busy.then(|| chase(18., color(0xffe1ca)));
     icon_button(id, &PRIMARY, spinner, if busy { busy_words } else { words }, !busy, hovered, backdrop, cx, on_click)
@@ -638,7 +647,7 @@ fn create_form(app: &RbxApp, hovered: Option<&'static str>, cx: &mut Context<Rbx
     card(&backdrop)
         .child(form_heading(icon(icons::PLUS, 26., color(0xffd0b5)).into_any_element(), "Create group", cx))
         .child(summary("Send its code to invite people. Anyone in the group can invite others, and it goes on while you're away."))
-        .child(field("Group name", &app.loadshare.group_name, state.hints.group_name.clone(), None))
+        .child(registered(field("Group name", &app.loadshare.group_name, state.hints.group_name.clone(), None), &app.loadshare.group_name, cx))
         .child(submit("ls-create-submit", "Create group", "Creating", state.busy(), hovered, &backdrop, cx, |app, cx| app.create_group(cx)))
         .into_any_element()
 }
@@ -649,7 +658,7 @@ fn join_form(app: &RbxApp, hovered: Option<&'static str>, cx: &mut Context<RbxAp
     card(&backdrop)
         .child(form_heading(icon(icons::WIFI, 26., color(0xffd0b5)).into_any_element(), "Join group", cx))
         .child(summary("Paste the code someone in the group sent you. There's no password: the code is the key."))
-        .child(field("Group code", &app.loadshare.code, state.hints.code.clone(), Some("Group codes start with rbx3-.")))
+        .child(registered(field("Group code", &app.loadshare.code, state.hints.code.clone(), Some("Group codes start with rbx3-.")), &app.loadshare.code, cx))
         .child(submit("ls-join-submit", "Join group", "Joining", state.busy(), hovered, &backdrop, cx, |app, cx| app.join_group(cx)))
         .into_any_element()
 }
@@ -1083,7 +1092,7 @@ fn item_button(app: &RbxApp, view: &ItemView, cx: &mut Context<RbxApp>) -> Optio
             ..Default::default()
         };
         let element = panel.div().id(ElementId::Name(key.clone())).py(px(9. + 2.)).px(px(11. + 2.)).text_color(color(SMALL.text)).child(label("Download"));
-        let element = hovered_by(element, key, cx).cursor_pointer().active(|s| s.top(px(1.)));
+        let element = super::focus::focusable(hovered_by(element, key, cx), cx).cursor_pointer().active(|s| s.top(px(1.)));
         return Some(element.on_click(cx.listener(move |app, _: &ClickEvent, _, cx| app.item_action(action, id.clone(), cx))).into_any_element());
     }
     let (face, light, edge) = match action {
@@ -1117,7 +1126,7 @@ fn item_button(app: &RbxApp, view: &ItemView, cx: &mut Context<RbxApp>) -> Optio
         .child(icon(glyph, if action == ItemAction::Resume { 16. } else { 24. }, color(0x351d28)));
     let element = hovered_by(element, key, cx);
     let element = if enabled {
-        element.cursor_pointer().on_click(cx.listener(move |app, _: &ClickEvent, _, cx| app.item_action(action, id.clone(), cx)))
+        super::focus::focusable(element, cx).cursor_pointer().on_click(cx.listener(move |app, _: &ClickEvent, _, cx| app.item_action(action, id.clone(), cx)))
     } else {
         fade_when_disabled(element, false, &Backdrop::new(card_fill()), vec![]).cursor(gpui::CursorStyle::OperationNotAllowed)
     };

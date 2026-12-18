@@ -117,11 +117,24 @@ pub fn clickable(
     if !enabled {
         return element.cursor(CursorStyle::OperationNotAllowed);
     }
-    element
+    super::focus::focusable(element, cx)
         .cursor_pointer()
         // `button:not(:disabled):active { transform: translateY(1px) }`
         .active(|style| style.top(px(1.)))
         .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| on_click(app, cx)))
+}
+
+/// [`clickable`] for a control that already made itself focusable.
+pub fn clickable_unfocused(
+    element: Stateful<Div>,
+    enabled: bool,
+    cx: &mut Context<RbxApp>,
+    on_click: impl Fn(&mut RbxApp, &mut Context<RbxApp>) + 'static,
+) -> Stateful<Div> {
+    if !enabled {
+        return element.cursor(CursorStyle::OperationNotAllowed);
+    }
+    element.cursor_pointer().active(|style| style.top(px(1.))).on_click(cx.listener(move |app, _: &ClickEvent, _, cx| on_click(app, cx)))
 }
 
 /// A text button in one of the shared styles.
