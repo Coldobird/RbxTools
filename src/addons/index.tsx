@@ -4,7 +4,7 @@ import { FastSendController } from "./fastSend/FastSendController";
 import { FastSendIcon } from "./fastSend/FastSendIcon";
 import { FastSendPage } from "./fastSend/FastSendPage";
 import { FastSendSettings } from "./fastSend/FastSendSettings";
-import { IconRestart, IconWifi } from "../ui/components/PixelIcons";
+import { IconShare } from "../ui/components/PixelIcons";
 import { ToolCard } from "../ui/components/ToolCard";
 
 /** The pages add-ons add to the app. */
@@ -33,7 +33,7 @@ export function createAddons(isLive: () => boolean): readonly Addon[] {
       page: "fast-send",
       name: "LoadShare",
       summary: "Share huge files with a group straight over IPv6. Everyone picks what to download.",
-      tags: [{ Icon: IconWifi, label: "Share groups" }, { Icon: IconRestart, label: "Resumable" }],
+      tags: [{ Icon: IconShare, label: "Share files" }],
       Icon: FastSendIcon,
       renderPage: onBack => <FastSendPage controller={fastSend} onBack={onBack} />,
       renderSettings: () => <FastSendSettings controller={fastSend} />,

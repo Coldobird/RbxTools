@@ -1,10 +1,12 @@
 //! A live share group. Nobody hosts it: every member online links to every
 //! other one and tells them what it shares, so the group goes on with
 //! whoever is online. Members find each other through the ones they reach,
-//! and remember where they met for next time. Files never pass through
+//! through the group's [directory](super::directory), and where they met
+//! last time. Files never pass through
 //! anyone: each download connects straight to the member sharing it.
 
 use super::code::GroupCode;
+use super::directory::{Directory, Listing};
 use super::link::{LinkWriter, SecureLink, SILENCE_LIMIT};
 use super::net::{self, Target};
 use super::protocol::{clip_name, Hello, ItemInfo, MemberInfo, Mesh, Upload};
@@ -24,6 +26,14 @@ const RETRY_INTERVAL: Duration = Duration::from_secs(30);
 const WELCOME_TIMEOUT: Duration = Duration::from_secs(20);
 /// A member that stops reading for this long is dropped instead of stalling everyone.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(20);
+/// How often this member posts its address; the relay keeps posts 12 hours.
+const ANNOUNCE_INTERVAL: Duration = Duration::from_secs(30 * 60);
+/// How often the directory is read while no other member is online.
+const LOOK_UP_ALONE: Duration = Duration::from_secs(60);
+/// How often it's read while some are, to find the ones not linked yet.
+const LOOK_UP_TOGETHER: Duration = Duration::from_secs(10 * 60);
+/// How often this computer checks whether its own address changed.
+const READDRESS_INTERVAL: Duration = Duration::from_secs(60);
 /// The most addresses a group remembers.
 const ADDRESS_LIMIT: usize = 16;
 
@@ -65,7 +75,14 @@ pub struct Group {
     me: u32,
     identity: Identity,
     /// Where this computer accepts connections: the address in its code.
-    address: SocketAddrV6,
+    /// It follows this computer's public address when that changes.
+    address: Mutex<SocketAddrV6>,
+    directory: Arc<dyn Directory>,
+    /// Whether a join already read the directory, so it fails only once
+    /// nobody found there or in the code answered.
+    looked_up: AtomicBool,
+    /// Why the first try at joining failed.
+    join_error: Mutex<Option<String>>,
     name: Mutex<String>,
     phase: Mutex<GroupPhase>,
     error: Mutex<Option<String>>,
@@ -84,8 +101,10 @@ pub struct Group {
 
 impl Group {
     /// Opens the group on this computer, reachable at `address`, and reaches
-    /// for the members last seen at `known`. A group with no name yet is
-    /// being joined: it's connecting until a member there answers.
+    /// for the members last seen at `known` and those in `directory`. A
+    /// group with no name yet is being joined: it's connecting until a member
+    /// answers, and fails once nobody did.
+    #[allow(clippy::too_many_arguments)]
     pub fn open(
         id: String,
         secret: [u8; 16],
@@ -94,6 +113,7 @@ impl Group {
         listener: TcpListener,
         address: SocketAddrV6,
         known: Vec<SocketAddrV6>,
+        directory: Arc<dyn Directory>,
     ) -> io::Result<Arc<Self>> {
         let joining = name.is_empty();
         let group = Arc::new(Self {
@@ -102,7 +122,10 @@ impl Group {
             shares: Shares::default(),
             me: u32::from_le_bytes(super::link::random_bytes::<4>()),
             identity,
-            address,
+            address: Mutex::new(address),
+            directory,
+            looked_up: AtomicBool::new(false),
+            join_error: Mutex::new(None),
             name: Mutex::new(name),
             phase: Mutex::new(if joining { GroupPhase::Connecting } else { GroupPhase::Connected }),
             error: Mutex::new(None),
@@ -120,13 +143,20 @@ impl Group {
             group.remember(address);
         }
         group.listen(listener)?;
+        if joining {
+            // Under way before the directory is read, so the join can't fail first.
+            for address in group.addresses() {
+                group.dial(address);
+            }
+        }
         group.keep_alive();
+        group.discover();
         Ok(group)
     }
 
     /// The code that joins this group through this computer.
     pub fn code(&self) -> String {
-        GroupCode { address: self.address, secret: self.secret }.encode()
+        GroupCode { address: self.address(), secret: self.secret }.encode()
     }
 
     /// Blocks until a member answered a join, or the join failed.
@@ -152,6 +182,10 @@ impl Group {
         self.me
     }
 
+    fn address(&self) -> SocketAddrV6 {
+        *self.address.lock().unwrap()
+    }
+
     /// Where members were reached, most recent first, to try next time.
     pub fn addresses(&self) -> Vec<SocketAddrV6> {
         self.known.lock().unwrap().clone()
@@ -167,7 +201,7 @@ impl Group {
             .map(|(id, p)| MemberInfo { id: *id, key: p.key.clone(), name: p.name.clone(), address: p.address })
             .collect();
         others.sort_by_key(|m| m.name.to_lowercase());
-        let me = MemberInfo { id: self.me, key: self.identity.key.clone(), name: self.identity.name.clone(), address: self.address };
+        let me = MemberInfo { id: self.me, key: self.identity.key.clone(), name: self.identity.name.clone(), address: self.address() };
         let mut members = vec![me];
         for member in others {
             let name = unique_name(&members, &member.name);
@@ -263,18 +297,17 @@ impl Group {
         let this = self.clone();
         thread::spawn(move || {
             let result = this.reach(address);
-            this.dialing.lock().unwrap().remove(&address);
             if let Err(error) = result {
-                if this.phase() == GroupPhase::Connecting {
-                    this.close(GroupPhase::Failed, Some(error.to_string()));
-                }
+                this.join_error.lock().unwrap().get_or_insert(error.to_string());
             }
+            this.dialing.lock().unwrap().remove(&address);
+            this.fail_if_nobody_answered();
         });
     }
 
     fn reach(self: &Arc<Self>, address: SocketAddrV6) -> io::Result<()> {
         let Identity { key, name } = &self.identity;
-        let hello = Hello::Member { id: self.me, key: key.clone(), name: name.clone(), port: self.address.port() };
+        let hello = Hello::Member { id: self.me, key: key.clone(), name: name.clone(), port: self.address().port() };
         let mut link = net::open(address, &self.secret, &hello, Target::Member)?;
         link.stream().set_read_timeout(Some(WELCOME_TIMEOUT))?;
         let Mesh::Welcome { group, id, key, name, port } = link.recv_json::<Mesh>()? else {
@@ -296,7 +329,7 @@ impl Group {
     /// The answer to a member reaching this one.
     fn welcome_message(&self) -> Mesh {
         let Identity { key, name } = &self.identity;
-        Mesh::Welcome { group: self.name(), id: self.me, key: key.clone(), name: name.clone(), port: self.address.port() }
+        Mesh::Welcome { group: self.name(), id: self.me, key: key.clone(), name: name.clone(), port: self.address().port() }
     }
 
     /// Follows member `id` over `link` until the link ends.
@@ -376,7 +409,7 @@ impl Group {
 
     /// Keeps `address` as the most recent place a member was reached.
     fn remember(&self, address: SocketAddrV6) {
-        if address == self.address {
+        if address == self.address() {
             return;
         }
         let mut known = self.known.lock().unwrap();
@@ -407,6 +440,72 @@ impl Group {
                 thread::sleep(Duration::from_millis(250));
             }
         });
+    }
+
+    /// Ends a join once the directory was read and every member tried, from
+    /// it and the code, failed to answer.
+    fn fail_if_nobody_answered(&self) {
+        let waiting = !self.looked_up.load(Ordering::SeqCst) || !self.dialing.lock().unwrap().is_empty();
+        if waiting || self.phase() != GroupPhase::Connecting {
+            return;
+        }
+        let error = self.join_error.lock().unwrap().clone();
+        self.close(GroupPhase::Failed, Some(error.unwrap_or_else(|| net::NOBODY_ONLINE.into())));
+    }
+
+    /// Posts where this computer is, follows its address when it changes,
+    /// and reaches the members posted in the directory.
+    fn discover(self: &Arc<Self>) {
+        let this = self.clone();
+        thread::spawn(move || {
+            let mut announced: Option<Instant> = None;
+            let mut looked: Option<Instant> = None;
+            let mut readdressed = Instant::now();
+            while !this.closed.load(Ordering::Relaxed) {
+                if readdressed.elapsed() >= READDRESS_INTERVAL {
+                    readdressed = Instant::now();
+                    if this.readdress() {
+                        announced = None;
+                    }
+                }
+                if announced.is_none_or(|at| at.elapsed() >= ANNOUNCE_INTERVAL) {
+                    announced = Some(Instant::now());
+                    this.directory.announce(&Listing { key: this.identity.key.clone(), address: this.address() });
+                }
+                let wait = if this.peers.lock().unwrap().is_empty() { LOOK_UP_ALONE } else { LOOK_UP_TOGETHER };
+                if looked.is_none_or(|at| at.elapsed() >= wait) {
+                    looked = Some(Instant::now());
+                    this.reach_listed();
+                }
+                thread::sleep(Duration::from_millis(250));
+            }
+        });
+    }
+
+    /// Reaches every member in the directory that isn't online here.
+    fn reach_listed(self: &Arc<Self>) {
+        let listings = self.directory.look_up();
+        let online: Vec<String> = self.peers.lock().unwrap().values().map(|p| p.key.clone()).collect();
+        let me = self.address();
+        for listing in listings {
+            if listing.key != self.identity.key && listing.address != me && !online.contains(&listing.key) {
+                self.dial(listing.address);
+            }
+        }
+        self.looked_up.store(true, Ordering::SeqCst);
+        self.fail_if_nobody_answered();
+    }
+
+    /// Takes this computer's new public address, if it changed. Members
+    /// linked now keep their links; the rest find it in the directory.
+    fn readdress(&self) -> bool {
+        let Some(ip) = self.directory.my_ip() else { return false };
+        let mut address = self.address.lock().unwrap();
+        if *address.ip() == ip {
+            return false;
+        }
+        *address = SocketAddrV6::new(ip, address.port(), 0, 0);
+        true
     }
 
     /// Keeps a clone of `stream` to shut down on close; after a close, or
