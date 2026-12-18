@@ -1,6 +1,7 @@
 //! Brand, page navigation, Settings and the version (`Sidebar.tsx`).
 
 use super::{
+    layout::Layout,
     widgets::{clickable, nudged, track_hover, IconPlace},
     RbxApp,
 };
@@ -15,12 +16,14 @@ use crate::{
 };
 use gpui::{canvas, div, fill, point, prelude::*, px, size, AnyElement, Bounds, Context, ElementId, Hsla};
 
-pub const WIDTH: f32 = 260.;
 const BORDER: f32 = 3.;
 
 /// `tool_icon` is the Steamy Friends status icon and its opacity.
-pub fn sidebar(state: &AppState, tool_icon: Option<(StatusIcon, f32)>, hovered: Option<&'static str>, cx: &mut Context<RbxApp>) -> impl IntoElement {
+pub fn sidebar(state: &AppState, layout: Layout, tool_icon: Option<(StatusIcon, f32)>, hovered: Option<&'static str>, cx: &mut Context<RbxApp>) -> impl IntoElement {
     let page = state.page;
+    // `padding-inline` 18, then 12 at 1000px; the nav's rule spans the full width.
+    let inset = if layout.narrow() { 12. } else { 18. };
+    let item = NavStyle { padding_x: if layout.narrow() { 8. } else { 12. }, gap: if layout.narrow() { 6. } else { 10. } };
     let steam_status = tool_icon.map(|(icon, opacity)| div().ml_auto().opacity(opacity).child(icon.element(IconPlace::Sidebar)).into_any_element());
     Panel {
         background: Some(Fill::Gradient(110., color(0x502a33), color(0x321d25))),
@@ -34,22 +37,23 @@ pub fn sidebar(state: &AppState, tool_icon: Option<(StatusIcon, f32)>, hovered: 
     .top_0()
     .bottom_0()
     .left_0()
-    .w(px(WIDTH))
+    .w(px(layout.sidebar_width()))
     .flex()
     .flex_col()
     .pt(px(BORDER + 110.))
-    .px(px(BORDER + 18.))
+    .px(px(BORDER + inset))
     .pb(px(BORDER + 20.))
-    .child(brand())
+    .child(brand(layout))
     .child(
         div()
-            .mx(px(-18.))
+            .mx(px(-inset))
             .pt(px(16.))
-            .px(px(18.))
+            .px(px(inset))
             .border_t(px(3.))
             .border_color(color(0xa14d5a))
-            .child(nav_item("nav-library", page == Page::Library, hovered, cx, Some(Page::Library), |c| icon(icons::LIBRARY, 19., c).into_any_element(), "Tool Library", Some(nav_count(2))))
+            .child(nav_item(item, "nav-library", page == Page::Library, hovered, cx, Some(Page::Library), |c| icon(icons::LIBRARY, 19., c).into_any_element(), "Tool Library", Some(nav_count(2))))
             .child(nav_item(
+                item,
                 "nav-steamy",
                 page == Page::Steamy,
                 hovered,
@@ -59,7 +63,7 @@ pub fn sidebar(state: &AppState, tool_icon: Option<(StatusIcon, f32)>, hovered: 
                 "Steamy Friends",
                 steam_status,
             ))
-            .child(nav_item("nav-loadshare", page == Page::LoadShare, hovered, cx, Some(Page::LoadShare), |c| icon(icons::LOADSHARE, 20., c).into_any_element(), "LoadShare", None)),
+            .child(nav_item(item, "nav-loadshare", page == Page::LoadShare, hovered, cx, Some(Page::LoadShare), |c| icon(icons::LOADSHARE, 20., c).into_any_element(), "LoadShare", None)),
     )
     .child(
         div()
@@ -67,7 +71,7 @@ pub fn sidebar(state: &AppState, tool_icon: Option<(StatusIcon, f32)>, hovered: 
             .pt(px(14.))
             .border_t(px(1.))
             .border_color(color(0x713b45))
-            .child(nav_item("nav-settings", false, hovered, cx, None, |c| icon(icons::SETTINGS, 19., c).into_any_element(), "Settings", None))
+            .child(nav_item(item, "nav-settings", false, hovered, cx, None, |c| icon(icons::SETTINGS, 19., c).into_any_element(), "Settings", None))
             .child(
                 text(div(), Type::VERSION)
                     .flex()
@@ -84,7 +88,15 @@ pub fn sidebar(state: &AppState, tool_icon: Option<(StatusIcon, f32)>, hovered: 
 }
 
 /// The striped brand header: emblem and the two-line name.
-fn brand() -> impl IntoElement {
+fn brand(layout: Layout) -> impl IntoElement {
+    // `.brand` padding, `.brand-emblem` and `.brand img` sizes, and the name's type, per breakpoint.
+    let (padding, emblem, logo, name) = if layout.compact() {
+        (12., 42., 32., Type::BODY)
+    } else if layout.narrow() {
+        (18., 46., 36., Type::CARD_TITLE)
+    } else {
+        (24., 58., 48., Type::CARD_TITLE)
+    };
     div()
         .absolute()
         .top(px(BORDER))
@@ -94,7 +106,7 @@ fn brand() -> impl IntoElement {
         .flex()
         .items_center()
         .gap(px(8.))
-        .px(px(24.))
+        .px(px(padding))
         // `repeating-linear-gradient(0deg, #321a25 0 4px, #3b1e2b 4px 8px)`: 4px bands from the bottom.
         .child(canvas(|_, _, _| {}, |bounds, _, window, _| {
             let mut bottom = bounds.bottom();
@@ -116,15 +128,15 @@ fn brand() -> impl IntoElement {
                 ..Default::default()
             }
             .div()
-            .size(px(58.))
+            .size(px(emblem))
             .flex_shrink_0()
             .flex()
             .items_center()
             .justify_center()
-            .child(bitmap(assets::app_logo(), 48., 48., None, None)),
+            .child(bitmap(assets::app_logo(), logo, logo, None, None)),
         )
         .child(
-            text(div(), Type::CARD_TITLE)
+            text(div(), name)
                 .relative()
                 .top(px(1.))
                 .flex()
@@ -150,9 +162,17 @@ fn nav_count(count: usize) -> AnyElement {
         .into_any_element()
 }
 
+/// A `.nav-item`'s side padding and gap, which narrow at 1000px.
+#[derive(Clone, Copy)]
+struct NavStyle {
+    padding_x: f32,
+    gap: f32,
+}
+
 /// A `.nav-item` button. Its label sits 1px low, like every `.ui-label`.
 #[allow(clippy::too_many_arguments)]
 fn nav_item(
+    style: NavStyle,
     id: &'static str,
     active: bool,
     hovered: Option<&'static str>,
@@ -185,11 +205,11 @@ fn nav_item(
         .id(ElementId::Name(id.into()))
         .flex()
         .items_center()
-        .gap(px(10.))
+        .gap(px(style.gap))
         .min_h(px(52.))
         .my(px(3.))
         .py(px(12.))
-        .px(px(14.))
+        .px(px(style.padding_x + 2.))
         .text_color(ink)
         .child(mark(ink))
         .child(nudged(label).whitespace_nowrap().overflow_hidden().text_ellipsis())

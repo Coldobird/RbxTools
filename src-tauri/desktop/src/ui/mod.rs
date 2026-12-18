@@ -4,9 +4,11 @@ mod controller;
 mod focus;
 mod input;
 mod landscape;
+mod layout;
 mod library;
 mod loadshare;
 mod modal;
+mod pagescroll;
 mod sidebar;
 mod steamy;
 mod testpanel;
@@ -66,6 +68,13 @@ pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<st
     // Screenshots hide the test panel, as the web captures do, unless `--scene panel=shown`.
     let show_panel = screenshot.is_none() || scenes.iter().any(|(name, value)| name == "panel" && value == "shown");
     let keys: Vec<String> = scenes.iter().filter(|(name, _)| name == "keys").flat_map(|(_, value)| value.split(' ').map(str::to_owned)).collect();
+    // `--scene size=WxH`: the screenshot's window size, for the narrow layouts.
+    let window_size = scenes
+        .iter()
+        .find(|(name, _)| name == "size")
+        .and_then(|(_, value)| value.split_once('x'))
+        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+        .unwrap_or(WINDOW_SIZE);
     gpui_platform::application().run(move |cx: &mut App| {
         timings::mark("app.setup.start");
         if let Some(folder) = paths::log_dir() {
@@ -115,7 +124,7 @@ pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<st
             let window = cx.update(move |cx| {
                 cx.open_window(options, move |window, cx| {
                     let mut state = AppState::initial(test_view);
-                    for (name, value) in scenes.iter().filter(|(name, _)| test_view && !name.starts_with("loadshare") && name != "keys" && name != "panel") {
+                    for (name, value) in scenes.iter().filter(|(name, _)| test_view && !name.starts_with("loadshare") && name != "keys" && name != "panel" && name != "size") {
                         if let Err(error) = crate::model::testview::apply(&mut state, name, value) {
                             eprintln!("{error}");
                         }
@@ -133,6 +142,7 @@ pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<st
                         let loadshare = loadshare::LoadShare::new(!test_view, window, cx);
                         let mut app = RbxApp {
                             loadshare,
+                            page_scroll: pagescroll::PageScroll::default(),
                             test_panel: testpanel::TestPanel::new(show_panel),
                             dialog_focus: focus::DialogFocus::default(),
                             state,
@@ -156,7 +166,7 @@ pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<st
             .await
             .expect("Unable to open the RBX Tools window");
             if let Some(path) = screenshot {
-                save_screenshot(window, path, keys, cx).await;
+                save_screenshot(window, path, keys, window_size, cx).await;
                 return;
             }
             timings::mark("app.ready");
@@ -168,9 +178,15 @@ pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<st
 
 /// Waits for the window to settle, then writes its frame to `path` and quits.
 #[cfg(feature = "screenshot")]
-async fn save_screenshot(window: gpui::WindowHandle<RbxApp>, path: std::path::PathBuf, keys: Vec<String>, cx: &mut gpui::AsyncApp) {
-    // Windows gives a window placed off every display a default size.
-    let _ = window.update(cx, |_, window, _| window.resize(size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1))));
+async fn save_screenshot(window: gpui::WindowHandle<RbxApp>, path: std::path::PathBuf, keys: Vec<String>, (width, height): (f32, f32), cx: &mut gpui::AsyncApp) {
+    // Windows gives a window placed off every display a default size and place,
+    // so size it, then move it out of sight, where the pointer can't hover it.
+    let _ = window.update(cx, |app, window, _| {
+        window.resize(size(px(width), px(height)));
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER};
+        // SAFETY: moves this process's own window; a stale handle only fails the call.
+        unsafe { SetWindowPos(app.hwnd as _, std::ptr::null_mut(), -10000, -10000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+    });
     cx.background_executor().timer(Duration::from_millis(500)).await;
     for key in keys {
         // `click:x,y` presses and releases the left button there.
@@ -208,7 +224,7 @@ async fn save_screenshot(window: gpui::WindowHandle<RbxApp>, path: std::path::Pa
 }
 
 #[cfg(not(feature = "screenshot"))]
-async fn save_screenshot(_: gpui::WindowHandle<RbxApp>, _: std::path::PathBuf, _: Vec<String>, cx: &mut gpui::AsyncApp) {
+async fn save_screenshot(_: gpui::WindowHandle<RbxApp>, _: std::path::PathBuf, _: Vec<String>, _: (f32, f32), cx: &mut gpui::AsyncApp) {
     eprintln!("This build cannot take screenshots; build it with --features screenshot.");
     cx.update(|cx| cx.quit());
 }
@@ -231,6 +247,7 @@ pub fn window_is_minimized(hwnd: isize) -> bool {
 pub struct RbxApp {
     pub(crate) state: AppState,
     loadshare: loadshare::LoadShare,
+    page_scroll: pagescroll::PageScroll,
     test_panel: testpanel::TestPanel,
     dialog_focus: focus::DialogFocus,
     /// The hovered control's id; boxes painted by `Panel` change colour on hover.
@@ -296,7 +313,7 @@ impl Render for RbxApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
         let viewport_width = f32::from(viewport.width);
-        let workspace_width = viewport_width - sidebar::WIDTH - SCROLLBAR_GUTTER;
+        let layout = layout::Layout { width: viewport_width, height: f32::from(viewport.height) };
         let tool_icon = self.state.tool_icon();
         let animated = [tool_icon, self.state.restart_icon(), self.state.network_icon()].into_iter().flatten().any(StatusIcon::is_animated);
         if animated {
@@ -308,9 +325,9 @@ impl Render for RbxApp {
         focus::enter(focus::Region::Page, cx);
         let hovered = self.hovered;
         let page = match self.state.page {
-            Page::Library => library::page(&self.state, workspace_width, hovered, cx).into_any_element(),
-            Page::Steamy => steamy::page(&self.state, workspace_width, hovered, cx).into_any_element(),
-            Page::LoadShare => loadshare::page(self, f32::from(viewport.height), cx),
+            Page::Library => library::page(&self.state, layout, hovered, cx).into_any_element(),
+            Page::Steamy => steamy::page(&self.state, layout, hovered, cx).into_any_element(),
+            Page::LoadShare => loadshare::page(self, layout, cx),
         };
         self.sync_loadshare_fields(window, cx);
         focus::enter(focus::Region::Dialog, cx);
@@ -324,9 +341,10 @@ impl Render for RbxApp {
         focus::enter(focus::Region::Panel, cx);
         let test_panel = testpanel::panel(self, viewport_width, cx);
         focus::enter(focus::Region::Sidebar, cx);
-        let sidebar = sidebar::sidebar(&self.state, tool_icon.map(|icon| (icon, sidebar_opacity)), hovered, cx);
+        let sidebar = sidebar::sidebar(&self.state, layout, tool_icon.map(|icon| (icon, sidebar_opacity)), hovered, cx);
         let modal_open = modal.is_some();
         self.dialog_focus.update(modal_open, "modal-close", window, cx);
+        let (padding_top, padding_x, padding_bottom) = layout.main_padding();
         let content = div()
             .absolute()
             // A fraction of the window, because GPUI pre-rounds absolute lengths.
@@ -334,26 +352,32 @@ impl Render for RbxApp {
             .top(gpui::relative(MIDPOINT_BIAS / f32::from(viewport.height)))
             .size_full()
             .child(
+                // `.pocket-landscape` is fixed: it stays put while the page scrolls.
+                div().absolute().top_0().bottom_0().left(px(layout.sidebar_width())).w(px(layout.workspace_width())).child(landscape::layer(layout.height)),
+            )
+            .child(
+                // The whole window scrolls the page, as the document does, sidebar and gutter included.
                 div()
+                    .id("page-scroll")
                     .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(px(sidebar::WIDTH))
-                    .w(px(workspace_width))
-                    .overflow_hidden()
-                    .child(landscape::layer(f32::from(viewport.height)))
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.page_scroll.handle)
                     .child(
-                        div()
-                            .relative()
-                            .w_full()
-                            .max_w(px(1180.))
-                            .mx_auto()
-                            .pt(px(36.))
-                            .px(px(38.))
-                            .pb(px(64.))
-                            .child(page),
+                        div().ml(px(layout.sidebar_width())).w(px(layout.workspace_width())).overflow_hidden().child(
+                            div()
+                                .relative()
+                                .w_full()
+                                .max_w(px(1180.))
+                                .mx_auto()
+                                .pt(px(padding_top))
+                                .px(px(padding_x))
+                                .pb(px(padding_bottom))
+                                .child(page),
+                        ),
                     ),
             )
+            .child(self.page_scroll.scrollbar())
             .child(sidebar)
             .children(toasts)
             .children(modal)

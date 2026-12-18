@@ -14,7 +14,13 @@ use std::{cell::RefCell, rc::Rc};
 
 /// Text in the inherited text style, wrapped and aligned as CSS would.
 pub fn paragraph(text: impl Into<SharedString>) -> Paragraph {
-    Paragraph { text: text.into(), style: StyleRefinement::default(), lines: Rc::default(), even: false }
+    Paragraph { text: text.into(), style: StyleRefinement::default(), lines: Rc::default(), even: false, tail: false }
+}
+
+/// A path on one line that, when too long, keeps its end flush right behind
+/// an ellipsis at the left (`direction: rtl; text-overflow: ellipsis`).
+pub fn path(text: impl Into<SharedString>) -> Paragraph {
+    Paragraph { tail: true, ..paragraph(text) }
 }
 
 /// A control's label: its box rounds up to an even width and its text sits at
@@ -29,6 +35,7 @@ pub struct Paragraph {
     style: StyleRefinement,
     lines: Rc<RefCell<Vec<SharedString>>>,
     even: bool,
+    tail: bool,
 }
 
 /// Breaks `text` into lines no wider than `max` (unless one word is), where
@@ -79,8 +86,16 @@ impl Element for Paragraph {
         let mut style = Style::default();
         style.refine(&self.style);
         let text_style = window.text_style();
-        let (text, lines, even) = (self.text.clone(), self.lines.clone(), self.even);
+        let (text, lines, even, tail) = (self.text.clone(), self.lines.clone(), self.even, self.tail);
         let layout = window.request_measured_layout(style, move |known, available, window, _| {
+            if tail {
+                *lines.borrow_mut() = vec![text.clone()];
+                let width = match available.width {
+                    AvailableSpace::MinContent => px(0.),
+                    _ => line_width(&text, &text_style, window),
+                };
+                return size(known.width.unwrap_or(width), text_style.line_height_in_pixels(window.rem_size()));
+            }
             let max = known.width.or(match available.width {
                 AvailableSpace::Definite(width) => Some(width),
                 AvailableSpace::MinContent => Some(px(0.)),
@@ -113,6 +128,20 @@ impl Element for Paragraph {
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line_height = style.line_height_in_pixels(window.rem_size());
         let scale = window.scale_factor();
+        let snap = |x: Pixels| px((f32::from(x) * scale).round() / scale);
+        if self.tail && line_width(&self.text, &style, window) > bounds.size.width {
+            let ellipsis = window.text_system().shape_line("\u{2026}".into(), font_size, &[style.to_run('\u{2026}'.len_utf8())], None);
+            let room = bounds.size.width - ellipsis.width;
+            let text = self.text.as_ref();
+            let start = text.char_indices().map(|(i, _)| i).find(|&i| line_width(&text[i..], &style, window) <= room).unwrap_or(text.len());
+            let rest: SharedString = text[start..].to_owned().into();
+            let shaped = window.text_system().shape_line(rest.clone(), font_size, &[style.to_run(rest.len())], None);
+            // The ellipsis leads the kept end, which sits flush right.
+            let x = bounds.right() - shaped.width;
+            let _ = ellipsis.paint(point(snap(x - ellipsis.width), bounds.top()), line_height, TextAlign::Left, None, window, cx);
+            let _ = shaped.paint(point(snap(x), bounds.top()), line_height, TextAlign::Left, None, window, cx);
+            return;
+        }
         for (index, line) in self.lines.borrow().iter().enumerate() {
             let shaped = window.text_system().shape_line(line.clone(), font_size, &[style.to_run(line.len())], None);
             let free = bounds.size.width - shaped.width;
@@ -123,7 +152,7 @@ impl Element for Paragraph {
                     TextAlign::Left => px(0.),
                 };
             // Whole device pixels keep the pixel font's strokes whole.
-            let x = px((f32::from(x) * scale).round() / scale);
+            let x = snap(x);
             let origin = point(x, bounds.top() + line_height * index as f32);
             let _ = shaped.paint(origin, line_height, TextAlign::Left, None, window, cx);
         }

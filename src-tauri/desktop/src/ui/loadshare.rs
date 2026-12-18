@@ -3,6 +3,7 @@
 use super::{
     controller::now_ms,
     input::{InputEvent, TextInput},
+    layout::Layout,
     widgets::{chase, clickable, fade_when_disabled, icon_button, nudged, track_hover, Backdrop, PRIMARY, SMALL},
     RbxApp, Services, ANIMATION_STEP_MS,
 };
@@ -14,7 +15,7 @@ use crate::{
         state::Page,
     },
     paint::{current_icon, label_icon, Glyph, icon, shadow, Fill, Panel, Shadow},
-    paragraph::{label, paragraph},
+    paragraph::{label, paragraph, path},
     theme::*,
 };
 use gpui::{
@@ -49,6 +50,39 @@ pub struct LoadShare {
     scroll_to: Option<f32>,
     poll: Option<Task<()>>,
     copied: Option<Task<()>>,
+    /// This frame's breakpoints.
+    fit: Fit,
+}
+
+/// fast-send.css's breakpoints, beside the app-wide ones in [`Layout`].
+#[derive(Clone, Copy, Default)]
+struct Fit {
+    /// `max-width: 1050px`: cards pad 18 and space their rows 12 apart.
+    tight: bool,
+    /// `max-height: 780px` or `max-width: 1050px`: the group bar, share card and save row close up.
+    short: bool,
+    /// `max-width: 800px`: the group bar's leave button drops below its name.
+    stacked_bar: bool,
+    /// `@container (max-width: 520px)` on an item's content: its state goes under its name.
+    narrow_items: bool,
+}
+
+impl Fit {
+    fn of(layout: Layout) -> Fit {
+        let tight = layout.width <= 1050.;
+        Fit {
+            tight,
+            short: tight || layout.height <= 780.,
+            stacked_bar: layout.width <= 800.,
+            // An item spans the content width (the list's margins and padding cancel); 42 is its border and padding.
+            narrow_items: layout.content_width() - 42. <= 520.,
+        }
+    }
+
+    /// A card's padding and row gap.
+    fn card(self) -> (f32, f32) {
+        if self.tight { (18., 12.) } else { (22., 16.) }
+    }
 }
 
 impl LoadShare {
@@ -87,6 +121,7 @@ impl LoadShare {
             scroll_to: None,
             poll: None,
             copied: None,
+            fit: Fit::default(),
         }
     }
 }
@@ -365,8 +400,9 @@ fn card_fill() -> Fill {
     Fill::Gradient(120., color(0x88424d), color(0x65303d))
 }
 
-fn card(backdrop: &Backdrop) -> gpui::Div {
-    card_panel(0xce6971, backdrop).div().flex().flex_col().gap(px(16.)).p(px(3. + 22.))
+fn card(fit: Fit, backdrop: &Backdrop) -> gpui::Div {
+    let (padding, gap) = fit.card();
+    card_panel(0xce6971, backdrop).div().flex().flex_col().gap(px(gap)).p(px(3. + padding))
 }
 
 /// An `h2`: 26px artwork and a card title, 12px apart.
@@ -402,7 +438,8 @@ fn text_button(id: &'static str, glyph: Option<Glyph>, words: &'static str, enab
     clickable(track_hover(element, id, cx), enabled, cx, on_click)
 }
 
-pub fn page(app: &mut RbxApp, viewport_height: f32, cx: &mut Context<RbxApp>) -> AnyElement {
+pub fn page(app: &mut RbxApp, layout: Layout, cx: &mut Context<RbxApp>) -> AnyElement {
+    app.loadshare.fit = Fit::of(layout);
     let hovered = app.hovered;
     let state = &app.loadshare.state;
     let connected = state.in_group();
@@ -417,7 +454,7 @@ pub fn page(app: &mut RbxApp, viewport_height: f32, cx: &mut Context<RbxApp>) ->
                 .mb(px(28.))
                 .child(super::steamy::back_button(cx))
                 .child(crate::paint::shadowed_icon(icons::LOADSHARE, 60., color(colors::LOADSHARE_MARK), Some((3., 3., color(0x29151c)))))
-                .child(super::library::shadowed_text("LoadShare", Type::PAGE_TITLE, color(colors::TEXT), color(colors::TITLE_SHADOW)).relative().top(px(2.))),
+                .child(super::library::shadowed_text("LoadShare", layout.page_title(), color(colors::TEXT), color(colors::TITLE_SHADOW)).relative().top(px(2.))),
         );
     let mut body = div().flex().flex_col();
     if !state.live {
@@ -437,7 +474,7 @@ pub fn page(app: &mut RbxApp, viewport_height: f32, cx: &mut Context<RbxApp>) ->
     let page = text(div(), Type::BODY).flex().flex_col().child(head);
     if connected {
         // The controls keep their height; the shared items take the rest and scroll.
-        page.h(px(viewport_height - 36. - 64.)).child(body.flex_1().min_h(px(0.))).into_any_element()
+        page.h(px(layout.content_height())).child(body.flex_1().min_h(px(0.))).into_any_element()
     } else {
         page.child(body).into_any_element()
     }
@@ -501,7 +538,7 @@ fn saved_groups(app: &RbxApp, hovered: Option<&'static str>, cx: &mut Context<Rb
             .into_any_element()
     };
     let enabled = state.live && !state.busy();
-    card(&backdrop)
+    card(app.loadshare.fit, &backdrop)
         .child(heading(icon(icons::WIFI, 26., color(0xffd0b5)).into_any_element(), title))
         .child(summary(words))
         .child(list)
@@ -644,7 +681,7 @@ fn submit(id: &'static str, words: &'static str, busy_words: &'static str, busy:
 fn create_form(app: &RbxApp, hovered: Option<&'static str>, cx: &mut Context<RbxApp>) -> AnyElement {
     let state = &app.loadshare.state;
     let backdrop = Backdrop::new(card_fill());
-    card(&backdrop)
+    card(app.loadshare.fit, &backdrop)
         .child(form_heading(icon(icons::PLUS, 26., color(0xffd0b5)).into_any_element(), "Create group", cx))
         .child(summary("Send its code to invite people. Anyone in the group can invite others, and it goes on while you're away."))
         .child(registered(field("Group name", &app.loadshare.group_name, state.hints.group_name.clone(), None), &app.loadshare.group_name, cx))
@@ -655,7 +692,7 @@ fn create_form(app: &RbxApp, hovered: Option<&'static str>, cx: &mut Context<Rbx
 fn join_form(app: &RbxApp, hovered: Option<&'static str>, cx: &mut Context<RbxApp>) -> AnyElement {
     let state = &app.loadshare.state;
     let backdrop = Backdrop::new(card_fill());
-    card(&backdrop)
+    card(app.loadshare.fit, &backdrop)
         .child(form_heading(icon(icons::WIFI, 26., color(0xffd0b5)).into_any_element(), "Join group", cx))
         .child(summary("Paste the code someone in the group sent you. There's no password: the code is the key."))
         .child(registered(field("Group code", &app.loadshare.code, state.hints.code.clone(), Some("Group codes start with rbx3-.")), &app.loadshare.code, cx))
@@ -703,7 +740,9 @@ fn group_bar(app: &RbxApp, group: &GroupStatus, hovered: Option<&'static str>, c
             .child(if phase == GroupPhase::Connecting { chase(24., color(0xffd0bc)) } else { icon(icons::WIFI_OFF, 26., color(0xffd294)).into_any_element() })
             .into_any_element(),
     };
+    let fit = app.loadshare.fit;
     let copy = (group.phase == GroupPhase::Connected).then(|| copy_button(state.copied, hovered, &backdrop, cx));
+    let leave = text_button("ls-leave", Some(icons::CLOSE), leave_label(group.phase), true, &backdrop, cx, |app, cx| app.leave_group(cx));
     let bar = div()
         .flex()
         .items_center()
@@ -716,13 +755,25 @@ fn group_bar(app: &RbxApp, group: &GroupStatus, hovered: Option<&'static str>, c
                 .child(div().truncate().text_color(color(0xfff0dc)).child(group.name.clone()))
                 .child(div().text_color(color(if group.phase == GroupPhase::Connected { 0xd9efb6 } else { 0xf0c7bb })).child(group_subtitle(group, &state.status.name))),
         )
-        .child(div().flex_none().children(copy))
-        .child(text_button("ls-leave", Some(icons::CLOSE), leave_label(group.phase), true, &backdrop, cx, |app, cx| app.leave_group(cx)));
+        .child(div().flex_none().children(copy));
+    // A grid in the web UI: at 800px the button takes a second row, right of the mark's column.
+    let bar = if fit.stacked_bar {
+        div().flex().flex_col().gap(px(14.)).child(bar).child(div().flex().justify_end().pl(px(38. + 14.)).child(leave))
+    } else {
+        bar.child(leave)
+    };
+    let (padding_y, padding_x) = match (fit.tight, fit.short) {
+        // The card padding (18) wins over the bar's own, then its rows close to 10.
+        (true, _) => (10., (18., 18.)),
+        (false, true) => (10., (14., 16.)),
+        (false, false) => (12., (14., 16.)),
+    };
+    let (_, gap) = fit.card();
     let lost = (group.phase == GroupPhase::Failed || group.phase == GroupPhase::Closed)
         .then_some(())
         .and(group.error.clone())
-        .map(|error| div().flex().flex_col().items_start().mt(px(16.)).pt(px(12.)).border_t(px(2.)).border_color(color(0xa8535c)).text_color(color(0xffdac8)).child(explanation(error, true)));
-    card_panel(border, &backdrop).div().pt(px(3. + 12.)).pr(px(3. + 14.)).pb(px(3. + 12.)).pl(px(3. + 16.)).child(bar).children(lost)
+        .map(|error| div().flex().flex_col().items_start().mt(px(gap)).pt(px(12.)).border_t(px(2.)).border_color(color(0xa8535c)).text_color(color(0xffdac8)).child(explanation(error, true)));
+    card_panel(border, &backdrop).div().pt(px(3. + padding_y)).pr(px(3. + padding_x.0)).pb(px(3. + padding_y)).pl(px(3. + padding_x.1)).child(bar).children(lost)
 }
 
 /// The connected badge: four colour layers of one 19-grid drawing at 2x.
@@ -809,9 +860,11 @@ fn share_panel(app: &RbxApp, group: &GroupStatus, hovered: Option<&'static str>,
         .border_color(color(if folder_hover { 0xc56673 } else { 0xa8535c }))
         .text_color(color(if folder_hover { 0xfff0dc } else { 0xffe1ca }))
         .child(current_icon(icons::FOLDER, 16.))
-        .child(div().flex_1().min_w(px(0.)).truncate().child(folder));
+        .child(path(folder).flex_1().min_w(px(0.)));
     let folder_button = clickable(track_hover(folder_button, "ls-folder", cx), true, cx, |app, cx| app.open_folder(None, cx));
-    card(&backdrop)
+    let fit = app.loadshare.fit;
+    card(fit, &backdrop)
+        .when(fit.short, |card| card.py(px(3. + 14.)).gap(px(12.)))
         .child(heading(icon(icons::UPLOAD, 26., color(0xffd0b5)).into_any_element(), "Share with everyone"))
         .child(members)
         .children(offline)
@@ -827,8 +880,9 @@ fn share_panel(app: &RbxApp, group: &GroupStatus, hovered: Option<&'static str>,
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(12.))
-                .pt(px(14.))
+                .gap_x(px(12.))
+                .gap_y(px(if fit.short { 6. } else { 12. }))
+                .pt(px(if fit.short { 10. } else { 14. }))
                 .border_t(px(2.))
                 .border_color(color(0xa8535c))
                 .text_color(color(0xf0c7bb))
@@ -955,15 +1009,26 @@ fn item_row(app: &RbxApp, view: &ItemView, cx: &mut Context<RbxApp>) -> AnyEleme
         };
         div().flex().items_center().gap(px(8.)).text_color(color(state_ink)).children(glyph.map(|g| current_icon(g, 18.))).child(paragraph(words))
     });
-    let head = div()
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .min_w(px(0.))
-        .child(direction(view, &colours))
-        .child(div().flex_1().min_w(px(0.)).child(name).child(div().text_color(color(0xf0c7bb)).child(paragraph(view.summary()))))
-        .child(div().flex_none().children(state))
-        .child(div().flex_none().children(item_button(app, view, cx)));
+    let narrow = app.loadshare.fit.narrow_items;
+    let text_block = div().flex_1().min_w(px(0.)).child(name).child(div().text_color(color(0xf0c7bb)).child(paragraph(view.summary())));
+    let action = div().flex_none().children(item_button(app, view, cx));
+    let head = if narrow {
+        // The web UI's grid: the state takes a second row under the name, the button spans both.
+        // An empty second row still keeps its 12px gap.
+        let first = div().flex().items_center().gap(px(12.)).min_w(px(0.)).child(direction(view, &colours)).child(text_block);
+        let left = div().flex_1().min_w(px(0.)).flex().flex_col().gap(px(12.)).child(first).child(div().pl(px(34. + 12.)).children(state));
+        div().flex().items_center().gap(px(12.)).min_w(px(0.)).child(left).child(action)
+    } else {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .min_w(px(0.))
+            .child(direction(view, &colours))
+            .child(text_block)
+            .child(div().flex_none().children(state))
+            .child(action)
+    };
     let meter = view.shows_meter().then(|| meter(view, &colours, phase));
     let stats = match (view.error(), view.progress().filter(|_| view.shows_meter())) {
         (Some(error), _) => Some(div().text_color(color(0xf0c7bb)).child(explanation(error, false))),
@@ -977,7 +1042,9 @@ fn item_row(app: &RbxApp, view: &ItemView, cx: &mut Context<RbxApp>) -> AnyEleme
                 .children(view.speed().map(|speed| {
                     div()
                         .flex()
-                        .gap(px(24.))
+                        .justify_end()
+                        .when(!narrow, |rate| rate.gap(px(24.)))
+                        .when(narrow, |rate| rate.flex_wrap().gap_x(px(12.)).gap_y(px(2.)))
                         .child(div().text_color(color(0xffe1ca)).child(paragraph(speed)))
                         .child(paragraph(view.time_left().unwrap_or_default()))
                 })),
