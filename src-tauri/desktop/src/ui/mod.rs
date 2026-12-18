@@ -1,19 +1,34 @@
-//! The window: sidebar, current page and the landscape behind them.
+//! The window: sidebar, current page, the landscape behind them, notices and dialogs.
 
+mod controller;
 mod landscape;
 mod library;
+mod modal;
 mod sidebar;
+mod steamy;
+mod toasts;
+mod widgets;
 
-use crate::{assets, paths, theme::*};
+use crate::{
+    assets,
+    model::{
+        state::{AppState, Page},
+        views::StatusIcon,
+    },
+    paths,
+    theme::*,
+};
+use controller::{now_ms, Background};
 use gpui::{
-    div, prelude::*, px, size, App, Bounds, Context, Global, TextRenderingMode, Window, WindowBounds,
-    WindowOptions,
+    actions, div, prelude::*, px, size, App, Bounds, Context, FocusHandle, Global, KeyBinding, Task, TextRenderingMode, Window,
+    WindowBounds, WindowOptions,
 };
 use rbx_core::{
     addons::fast_send::FastSendService,
     app::{AppService, LocalSteam, PreferencesStore},
     timings, update,
 };
+use std::{sync::Arc, time::Duration};
 
 pub const WINDOW_TITLE: &str = "RBX Tools";
 /// The window's default and minimum content sizes, as the Tauri build had.
@@ -21,24 +36,29 @@ const WINDOW_SIZE: (f32, f32) = (1130., 860.);
 const MIN_SIZE: (f32, f32) = (740., 680.);
 /// Width the web UI always reserves for the page scrollbar (`scrollbar-gutter: stable`).
 pub const SCROLLBAR_GUTTER: f32 = 15.;
+/// GPUI snaps layout edges to pixels rounding midpoints toward zero; Chromium
+/// rounds them up. Shifting all content by this much makes every x.5 edge
+/// round up while whole-pixel edges stay put.
+const MIDPOINT_BIAS: f32 = 1. / 32.;
+/// Steps of the restart spin; the spinner's steps are twice as long.
+const ANIMATION_STEP_MS: u64 = 150;
+
+actions!(rbx_tools, [Dismiss, ToggleTestView]);
 
 /// The backend services, shared by every view.
 pub struct Services {
-    pub steam: AppService,
+    pub steam: Arc<AppService>,
     pub fast_send: FastSendService,
 }
 
 impl Global for Services {}
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Page {
-    Library,
-    Steamy,
-    LoadShare,
-}
-
-pub fn run() {
-    gpui_platform::application().run(|cx: &mut App| {
+/// Starts the app. `test_view` opens the UI test view, in the simulated
+/// `scenes` (see [`crate::model::testview::apply`]).
+/// With `screenshot`, the window opens off-screen, renders once to that PNG
+/// file and quits (needs the `screenshot` feature).
+pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<std::path::PathBuf>) {
+    gpui_platform::application().run(move |cx: &mut App| {
         timings::mark("app.setup.start");
         if let Some(folder) = paths::log_dir() {
             timings::init(folder);
@@ -46,12 +66,13 @@ pub fn run() {
         let config = paths::config_dir().expect("APPDATA is not set");
         let preferences = PreferencesStore::open(&config).expect("Could not open the preferences folder");
         cx.set_global(Services {
-            steam: AppService::new(LocalSteam::new(), preferences),
+            steam: Arc::new(AppService::new(LocalSteam::new(), preferences)),
             fast_send: FastSendService::new(Some(config)),
         });
         assets::load_fonts(cx);
         // Grayscale keeps the pixel fonts' edges whole at their native sizes.
         cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
+        cx.bind_keys([KeyBinding::new("escape", Dismiss, None), KeyBinding::new("ctrl-shift-t", ToggleTestView, None)]);
         timings::mark("app.setup.end");
 
         cx.on_app_quit(|cx| {
@@ -64,17 +85,57 @@ pub fn run() {
         .detach();
         cx.on_window_closed(|cx, _| cx.quit()).detach();
 
-        let bounds = Bounds::centered(None, size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), cx);
+        let mut bounds = Bounds::centered(None, size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), cx);
+        if screenshot.is_some() {
+            // Shown but out of sight: a hidden window renders nothing.
+            bounds.origin = gpui::point(px(-10000.), px(-10000.));
+        }
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            focus: screenshot.is_none(),
             window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
             titlebar: Some(gpui::TitlebarOptions { title: Some(WINDOW_TITLE.into()), ..Default::default() }),
             ..Default::default()
         };
         cx.spawn(async move |cx| {
-            cx.update(|cx| cx.open_window(options, |_, cx| cx.new(|_| RbxApp { page: Page::Library, hovered: None })))
-                .await
-                .expect("Unable to open the RBX Tools window");
+            let window = cx.update(move |cx| {
+                cx.open_window(options, move |window, cx| {
+                    let mut state = AppState::initial(test_view);
+                    for (name, value) in scenes.iter().filter(|_| test_view) {
+                        if let Err(error) = crate::model::testview::apply(&mut state, name, value) {
+                            eprintln!("{error}");
+                        }
+                    }
+                    let hwnd = window_handle(window);
+                    cx.new(|cx| {
+                        let focus = cx.focus_handle();
+                        window.focus(&focus, cx);
+                        cx.observe_window_activation(window, |app: &mut RbxApp, window, cx| {
+                            if window.is_window_active() {
+                                app.window_shown(cx);
+                            }
+                        })
+                        .detach();
+                        let mut app = RbxApp {
+                            state,
+                            hovered: None,
+                            background: Background::default(),
+                            hwnd,
+                            focus,
+                            redraw: None,
+                            sidebar_icon: None,
+                        };
+                        app.start(cx);
+                        app
+                    })
+                })
+            })
+            .await
+            .expect("Unable to open the RBX Tools window");
+            if let Some(path) = screenshot {
+                save_screenshot(window, path, cx).await;
+                return;
+            }
             timings::mark("app.ready");
             cx.background_executor().spawn(async { update::complete_startup() }).await;
         })
@@ -82,36 +143,129 @@ pub fn run() {
     });
 }
 
+/// Waits for the window to settle, then writes its frame to `path` and quits.
+#[cfg(feature = "screenshot")]
+async fn save_screenshot(window: gpui::WindowHandle<RbxApp>, path: std::path::PathBuf, cx: &mut gpui::AsyncApp) {
+    // Windows gives a window placed off every display a default size.
+    let _ = window.update(cx, |_, window, _| window.resize(size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1))));
+    cx.background_executor().timer(Duration::from_millis(1500)).await;
+    let image = window.update(cx, |_, window, _| window.render_to_image());
+    match image {
+        Ok(Ok(image)) => image.save(&path).unwrap_or_else(|error| eprintln!("Could not save {}: {error}", path.display())),
+        Ok(Err(error)) | Err(error) => eprintln!("Could not render the window: {error}"),
+    }
+    cx.update(|cx| cx.quit());
+}
+
+#[cfg(not(feature = "screenshot"))]
+async fn save_screenshot(_: gpui::WindowHandle<RbxApp>, _: std::path::PathBuf, cx: &mut gpui::AsyncApp) {
+    eprintln!("This build cannot take screenshots; build it with --features screenshot.");
+    cx.update(|cx| cx.quit());
+}
+
+/// The window's Win32 handle, for its file dialog and minimized check.
+fn window_handle(window: &Window) -> isize {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) {
+        Ok(RawWindowHandle::Win32(handle)) => handle.hwnd.get(),
+        _ => 0,
+    }
+}
+
+/// The window is minimized: the web UI's hidden page, which stops polling.
+pub fn window_is_minimized(hwnd: isize) -> bool {
+    // SAFETY: IsIconic only reads the window's state; an invalid handle reads as not minimized.
+    hwnd != 0 && unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(hwnd as _) != 0 }
+}
+
 pub struct RbxApp {
-    page: Page,
+    pub(crate) state: AppState,
     /// The hovered control's id; boxes painted by `Panel` change colour on hover.
-    hovered: Option<&'static str>,
+    pub(crate) hovered: Option<&'static str>,
+    background: Background,
+    hwnd: isize,
+    focus: FocusHandle,
+    /// A pending redraw for stepped animations.
+    redraw: Option<(u64, Task<()>)>,
+    /// The sidebar's status icon and when it appeared, for its fade.
+    sidebar_icon: Option<(StatusIcon, u64)>,
 }
 
 impl RbxApp {
-    fn show(&mut self, page: Page, cx: &mut Context<Self>) {
-        self.page = page;
-        cx.notify();
+    /// Redraws at `due` (ms on [`now_ms`]'s clock), unless an earlier redraw is pending.
+    fn redraw_at(&mut self, due: u64, cx: &mut Context<Self>) {
+        if self.redraw.as_ref().is_some_and(|(pending, _)| *pending <= due) {
+            return;
+        }
+        let wait = Duration::from_millis(due.saturating_sub(now_ms()));
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |app, cx| {
+                app.redraw = None;
+                cx.notify();
+            });
+        });
+        self.redraw = Some((due, task));
+    }
+
+    /// The sidebar icon's opacity: running and connected fade out over the
+    /// fifth second after they appear (`status-icon-expire`).
+    fn sidebar_icon_opacity(&mut self, icon: Option<StatusIcon>, cx: &mut Context<Self>) -> f32 {
+        let now = now_ms();
+        let expires = |icon: StatusIcon| matches!(icon, StatusIcon::Running | StatusIcon::Connected);
+        self.sidebar_icon = match (icon, self.sidebar_icon) {
+            // The animation runs on, unrestarted, when the icon swaps between the two.
+            (Some(icon), Some((previous, since))) if expires(icon) && expires(previous) => Some((icon, since)),
+            (Some(icon), _) => Some((icon, now)),
+            (None, _) => None,
+        };
+        let Some((icon, since)) = self.sidebar_icon.filter(|(icon, _)| expires(*icon)) else {
+            return 1.;
+        };
+        let age = now - since;
+        match age {
+            0..4000 => {
+                self.redraw_at(since + 4000, cx);
+                1.
+            }
+            4000..5000 => {
+                // A continuous fade: redraw every frame until it ends.
+                self.redraw_at(now + 16, cx);
+                let _ = icon;
+                1. - (age - 4000) as f32 / 1000.
+            }
+            _ => 0.,
+        }
     }
 }
 
 impl Render for RbxApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
-        let workspace_width = f32::from(viewport.width) - sidebar::WIDTH - SCROLLBAR_GUTTER;
-        let page = match self.page {
-            Page::Library => library::page(workspace_width, self.hovered, cx).into_any_element(),
-            // shortcut: the tool pages arrive in the next port phase; until then they say so.
-            Page::Steamy | Page::LoadShare => text(div(), Type::BODY)
-                .text_color(color(colors::TEXT))
-                .child("This page is not ported yet.")
-                .into_any_element(),
+        let viewport_width = f32::from(viewport.width);
+        let workspace_width = viewport_width - sidebar::WIDTH - SCROLLBAR_GUTTER;
+        let tool_icon = self.state.tool_icon();
+        let animated = [tool_icon, self.state.restart_icon(), self.state.network_icon()].into_iter().flatten().any(StatusIcon::is_animated);
+        if animated {
+            let now = now_ms();
+            self.redraw_at(now - now % ANIMATION_STEP_MS + ANIMATION_STEP_MS, cx);
+        }
+        let sidebar_opacity = self.sidebar_icon_opacity(tool_icon, cx);
+        let hovered = self.hovered;
+        let page = match self.state.page {
+            Page::Library => library::page(&self.state, workspace_width, hovered, cx).into_any_element(),
+            Page::Steamy => steamy::page(&self.state, workspace_width, hovered, cx).into_any_element(),
+            // shortcut: LoadShare arrives in the next port phase; until then it says so.
+            Page::LoadShare => text(div(), Type::BODY).child("This page is not ported yet.").into_any_element(),
         };
-        div()
+        let modal = self.state.modal.map(|modal| modal::layer(self, modal, viewport_width, cx));
+        let toasts = toasts::stack(self, viewport_width, cx);
+        let content = div()
+            .absolute()
+            // A fraction of the window, because GPUI pre-rounds absolute lengths.
+            .left(gpui::relative(MIDPOINT_BIAS / viewport_width))
+            .top(gpui::relative(MIDPOINT_BIAS / f32::from(viewport.height)))
             .size_full()
-            .relative()
-            .bg(color(colors::PAGE))
-            .text_color(color(colors::TEXT))
             .child(
                 div()
                     .absolute()
@@ -133,6 +287,18 @@ impl Render for RbxApp {
                             .child(page),
                     ),
             )
-            .child(sidebar::sidebar(self.page, self.hovered, cx))
+            .child(sidebar::sidebar(&self.state, tool_icon.map(|icon| (icon, sidebar_opacity)), hovered, cx))
+            .children(toasts)
+            .children(modal);
+        div()
+            .id("app")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|app, _: &Dismiss, _, cx| app.dismiss_modal(cx)))
+            .on_action(cx.listener(|app, _: &ToggleTestView, _, cx| app.toggle_test_view(cx)))
+            .size_full()
+            .relative()
+            .bg(color(colors::PAGE))
+            .text_color(color(colors::TEXT))
+            .child(content)
     }
 }

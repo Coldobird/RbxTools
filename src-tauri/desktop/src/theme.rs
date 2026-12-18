@@ -45,8 +45,12 @@ impl Type {
     pub const CARD_TITLE: Type = Type { family: "RBX Cartridge 18", size: 18., line_height: 28., weight: 600. };
     /// Page titles: 26/40 semibold.
     pub const PAGE_TITLE: Type = Type { family: "RBX Cartridge 26", size: 26., line_height: 40., weight: 600. };
-    /// Footnotes and the version: the classic 8/16 face in both scales.
+    /// The sidebar version: the classic 8/16 face, untracked.
     pub const VERSION: Type = Type { family: "RBX Cartridge", size: 8., line_height: 16., weight: 400. };
+    /// Dialog footnotes: the classic 8/16 face with the shared 1px tracking.
+    pub const FOOTNOTE: Type = Type { family: "RBX Cartridge Tracked", size: 8., line_height: 16., weight: 400. };
+    /// Toast messages: body type on a 16px line (`line-height: 1.6`).
+    pub const TOAST: Type = Type { line_height: 16., ..Type::BODY };
 }
 
 /// The pair spacing stored in each font's GPOS `kern` feature, which the web UI

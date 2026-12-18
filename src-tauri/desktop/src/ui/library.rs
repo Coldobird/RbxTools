@@ -1,7 +1,11 @@
 //! The Tool Library: a card per tool and a slot for the next one
 //! (`ToolLibraryPage.tsx`, `ToolCard.tsx`).
 
-use super::{Page, RbxApp};
+use super::{
+    widgets::{clickable, nudged, track_hover, IconPlace},
+    RbxApp,
+};
+use crate::model::state::{AppState, Page};
 use crate::{
     assets, icons,
     paint::{bitmap, icon, raster, shadow, shadowed_icon, Fill, Panel},
@@ -13,7 +17,7 @@ use gpui::{div, prelude::*, px, AnyElement, BoxShadow, Context, ElementId, Hsla}
 const GRID_GAP: f32 = 22.;
 const CARD_HEIGHT: f32 = 290.;
 
-pub fn page(workspace_width: f32, hovered: Option<&'static str>, cx: &mut Context<RbxApp>) -> impl IntoElement {
+pub fn page(state: &AppState, workspace_width: f32, hovered: Option<&'static str>, cx: &mut Context<RbxApp>) -> impl IntoElement {
     // `main` is at most 1180 wide with 38px side padding; the grid's two
     // columns round down to even widths (`round(down, calc((100% - 22px) / 2), 2px)`).
     let content = workspace_width.min(1180.) - 2. * 38.;
@@ -28,6 +32,7 @@ pub fn page(workspace_width: f32, hovered: Option<&'static str>, cx: &mut Contex
         "Steamy Friends",
         "Restart Steam or briefly pause its network connection.",
         [(icons::RESTART, "Restart Steam"), (icons::WIFI, "Network control")],
+        Some(art_status(state)),
     );
     let loadshare = tool_card(
         "card-loadshare",
@@ -39,6 +44,7 @@ pub fn page(workspace_width: f32, hovered: Option<&'static str>, cx: &mut Contex
         "LoadShare",
         "Share huge files with a group straight over IPv6. Everyone picks what to download.",
         [(icons::WIFI, "Share groups"), (icons::RESTART, "Resumable")],
+        None,
     );
     div()
         .pt(px(8.))
@@ -60,8 +66,23 @@ pub fn page(workspace_width: f32, hovered: Option<&'static str>, cx: &mut Contex
         )
 }
 
+/// The Steam card's live status line, at the art panel's bottom left.
+fn art_status(state: &AppState) -> AnyElement {
+    div()
+        .absolute()
+        .left(px(16.))
+        .bottom(px(15.))
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .text_color(color(0xe9a0a5))
+        .children(state.tool_icon().map(|icon| icon.element(IconPlace::Status)))
+        .child(nudged(state.tool_label()).whitespace_nowrap())
+        .into_any_element()
+}
+
 /// Text over a hard `text-shadow: dx dy 0` copy of itself.
-fn shadowed_text(label: &'static str, role: Type, ink: Hsla, shade: Hsla) -> impl IntoElement {
+pub fn shadowed_text(label: &'static str, role: Type, ink: Hsla, shade: Hsla) -> gpui::Div {
     text(div(), role)
         .relative()
         .text_color(ink)
@@ -81,6 +102,7 @@ fn tool_card(
     name: &'static str,
     summary: &'static str,
     tags: [(crate::paint::Glyph, &'static str); 2],
+    status: Option<AnyElement>,
 ) -> impl IntoElement {
     let background = if hovered == Some(id) {
         Fill::Solid(color(0x87414b))
@@ -88,7 +110,7 @@ fn tool_card(
         Fill::Gradient(120., color(0x88424d), color(0x65303d))
     };
     let ink = color(colors::CARD_TEXT);
-    Panel {
+    let card = Panel {
         background: Some(background),
         border: 3.,
         border_color: Some(color(0xce6971)),
@@ -100,14 +122,9 @@ fn tool_card(
     .id(ElementId::Name(id.into()))
     .w(px(width))
     .min_h(px(CARD_HEIGHT))
-    .flex()
-    .cursor_pointer()
-    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-        this.hovered = if *hovered { Some(id) } else { this.hovered.filter(|h| *h != id) };
-        cx.notify();
-    }))
-    .on_click(cx.listener(move |this, _, _, cx| this.show(target, cx)))
-    .child(
+    .flex();
+    let card = clickable(track_hover(card, id, cx), true, cx, move |app, cx| app.show_page(target, cx));
+    card.child(
         // `.tool-art`: 42% of the card, its faint grid, and the mark in two orbits.
         div()
             .relative()
@@ -144,7 +161,8 @@ fn tool_card(
                             .border_color(color_alpha(0xff66702e)),
                     )
                     .child(mark),
-            ),
+            )
+            .children(status),
     )
     .child(
         text(div(), Type::BODY)

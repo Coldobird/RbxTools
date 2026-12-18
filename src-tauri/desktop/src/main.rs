@@ -3,7 +3,9 @@
 //! RBX Tools' native desktop app: a GPUI window over the `rbx_core` backend.
 
 mod assets;
+mod dialog;
 mod icons;
+mod model;
 mod paint;
 mod paragraph;
 mod paths;
@@ -20,5 +22,13 @@ fn main() {
     let Some(_instance) = single_instance::acquire() else {
         return;
     };
-    ui::run();
+    // `--ui-test` opens the UI test view; each `--scene name=value` then sets
+    // one of its simulated states, as its panel would.
+    let args: Vec<String> = std::env::args().collect();
+    let scenes = args.windows(2).filter(|pair| pair[0] == "--scene").filter_map(|pair| {
+        let (name, value) = pair[1].split_once('=')?;
+        Some((name.to_owned(), value.to_owned()))
+    });
+    let screenshot = args.windows(2).find(|pair| pair[0] == "--screenshot").map(|pair| std::path::PathBuf::from(&pair[1]));
+    ui::run(args.iter().any(|arg| arg == "--ui-test"), scenes.collect(), screenshot);
 }

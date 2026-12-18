@@ -20,12 +20,12 @@ use std::{
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
-    steam_path: Option<String>,
-    steam_running: bool,
+    pub steam_path: Option<String>,
+    pub steam_running: bool,
     /// `None` when the login check failed.
-    steam_online: Option<bool>,
+    pub steam_online: Option<bool>,
     /// RBX Tools has paused Steam's network by taking it offline.
-    network_paused: bool,
+    pub network_paused: bool,
 }
 
 /// The app's operations on Steam and its updates, with the state they share:

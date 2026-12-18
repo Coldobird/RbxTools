@@ -1,6 +1,13 @@
 //! Brand, page navigation, Settings and the version (`Sidebar.tsx`).
 
-use super::{Page, RbxApp};
+use super::{
+    widgets::{clickable, nudged, track_hover, IconPlace},
+    RbxApp,
+};
+use crate::model::{
+    state::{AppState, Modal, Page},
+    views::StatusIcon,
+};
 use crate::{
     assets, icons,
     paint::{bitmap, icon, shadow, Fill, Panel},
@@ -11,7 +18,10 @@ use gpui::{canvas, div, fill, point, prelude::*, px, size, AnyElement, Bounds, C
 pub const WIDTH: f32 = 260.;
 const BORDER: f32 = 3.;
 
-pub fn sidebar(page: Page, hovered: Option<&'static str>, cx: &mut Context<RbxApp>) -> impl IntoElement {
+/// `tool_icon` is the Steamy Friends status icon and its opacity.
+pub fn sidebar(state: &AppState, tool_icon: Option<(StatusIcon, f32)>, hovered: Option<&'static str>, cx: &mut Context<RbxApp>) -> impl IntoElement {
+    let page = state.page;
+    let steam_status = tool_icon.map(|(icon, opacity)| div().ml_auto().opacity(opacity).child(icon.element(IconPlace::Sidebar)).into_any_element());
     Panel {
         background: Some(Fill::Gradient(110., color(0x502a33), color(0x321d25))),
         border: BORDER,
@@ -38,18 +48,18 @@ pub fn sidebar(page: Page, hovered: Option<&'static str>, cx: &mut Context<RbxAp
             .px(px(18.))
             .border_t(px(3.))
             .border_color(color(0xa14d5a))
-            .child(nav_item("nav-library", page == Page::Library, hovered, cx, Page::Library, |c| icon(icons::LIBRARY, 19., c).into_any_element(), "Tool Library", Some(nav_count(2))))
+            .child(nav_item("nav-library", page == Page::Library, hovered, cx, Some(Page::Library), |c| icon(icons::LIBRARY, 19., c).into_any_element(), "Tool Library", Some(nav_count(2))))
             .child(nav_item(
                 "nav-steamy",
                 page == Page::Steamy,
                 hovered,
                 cx,
-                Page::Steamy,
+                Some(Page::Steamy),
                 |_| bitmap(assets::steamy_friends_mark(), 20., 20., Some(color(colors::STEAM_MARK)), None).into_any_element(),
                 "Steamy Friends",
-                None,
+                steam_status,
             ))
-            .child(nav_item("nav-loadshare", page == Page::LoadShare, hovered, cx, Page::LoadShare, |c| icon(icons::LOADSHARE, 20., c).into_any_element(), "LoadShare", None)),
+            .child(nav_item("nav-loadshare", page == Page::LoadShare, hovered, cx, Some(Page::LoadShare), |c| icon(icons::LOADSHARE, 20., c).into_any_element(), "LoadShare", None)),
     )
     .child(
         div()
@@ -57,8 +67,7 @@ pub fn sidebar(page: Page, hovered: Option<&'static str>, cx: &mut Context<RbxAp
             .pt(px(14.))
             .border_t(px(1.))
             .border_color(color(0x713b45))
-            // shortcut: Settings opens with the modals in a later port phase.
-            .child(nav_item("nav-settings", false, hovered, cx, page, |c| icon(icons::SETTINGS, 19., c).into_any_element(), "Settings", None))
+            .child(nav_item("nav-settings", false, hovered, cx, None, |c| icon(icons::SETTINGS, 19., c).into_any_element(), "Settings", None))
             .child(
                 text(div(), Type::VERSION)
                     .flex()
@@ -148,7 +157,8 @@ fn nav_item(
     active: bool,
     hovered: Option<&'static str>,
     cx: &mut Context<RbxApp>,
-    target: Page,
+    // `None` opens Settings.
+    target: Option<Page>,
     mark: impl FnOnce(Hsla) -> AnyElement,
     label: &'static str,
     trailing: Option<AnyElement>,
@@ -171,7 +181,7 @@ fn nav_item(
         outer: if active { vec![shadow(2., 3., 0., color(0x1d1117))] } else { vec![] },
         ..Default::default()
     };
-    text(panel.div(), Type::BODY)
+    let item = text(panel.div(), Type::BODY)
         .id(ElementId::Name(id.into()))
         .flex()
         .items_center()
@@ -181,13 +191,11 @@ fn nav_item(
         .py(px(12.))
         .px(px(14.))
         .text_color(ink)
-        .cursor_pointer()
-        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-            this.hovered = if *hovered { Some(id) } else { this.hovered.filter(|h| *h != id) };
-            cx.notify();
-        }))
-        .on_click(cx.listener(move |this, _, _, cx| this.show(target, cx)))
         .child(mark(ink))
-        .child(div().relative().top(px(1.)).whitespace_nowrap().overflow_hidden().text_ellipsis().child(label))
-        .children(trailing)
+        .child(nudged(label).whitespace_nowrap().overflow_hidden().text_ellipsis())
+        .children(trailing);
+    clickable(track_hover(item, id, cx), true, cx, move |app, cx| match target {
+        Some(page) => app.show_page(page, cx),
+        None => app.open_modal(Modal::Settings, cx),
+    })
 }

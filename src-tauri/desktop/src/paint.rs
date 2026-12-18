@@ -10,9 +10,13 @@ use gpui::{
     canvas, div, fill, linear_color_stop, linear_gradient, outline, point, px, size, Background, Bounds,
     BorderStyle, Div, Hsla, IntoElement, ParentElement, Pixels, Styled, Window,
 };
-use gpui::{Corners, RenderImage};
+use gpui::{ContentMask, Corners, RenderImage};
 use image::RgbaImage;
-use std::sync::{Arc, Mutex};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    sync::{Arc, Mutex},
+};
 
 /// A shape made of axis-aligned SVG path data on a square grid.
 #[derive(Clone, Copy)]
@@ -29,19 +33,107 @@ pub fn icon(glyph: Glyph, size_px: f32, color: Hsla) -> impl IntoElement {
 /// [`icon`] with a CSS `drop-shadow(dx dy 0 color)` beneath.
 pub fn shadowed_icon(glyph: Glyph, size_px: f32, color: Hsla, shadow: Option<(f32, f32, Hsla)>) -> impl IntoElement {
     canvas(|_, _, _| {}, move |bounds, _, window, _| {
-        let edges = glyph.edges();
         let layers = shadow.map(|(dx, dy, c)| (offset(bounds, dx, dy), c)).into_iter().chain([(bounds, color)]);
         for (bounds, color) in layers {
-            let (device, scale) = snapped(bounds, window);
-            let step = glyph.grid as f32 / device.size.width as f32;
-            let step_y = glyph.grid as f32 / device.size.height as f32;
-            paint_runs(window, device, scale, |x, y| {
-                (edges.winding((x as f32 + 0.5) * step, (y as f32 + 0.5) * step_y) != 0).then_some(color)
-            });
+            paint_glyph(glyph, bounds, color, 0., window);
         }
     })
     .size(px(size_px))
     .flex_shrink_0()
+}
+
+/// [`icon`] in the inherited text colour (`fill="currentColor"`), so hover and
+/// pressed text colours recolour it.
+pub fn current_icon(glyph: Glyph, size_px: f32) -> impl IntoElement {
+    canvas(|_, _, _| {}, move |bounds, _, window, _| {
+        let color = window.text_style().color;
+        paint_glyph(glyph, bounds, color, 0., window)
+    })
+    .size(px(size_px))
+    .flex_shrink_0()
+}
+
+/// [`icon`] turned by `degrees` about its centre (`transform: rotate()`).
+pub fn rotated_icon(glyph: Glyph, size_px: f32, color: Hsla, degrees: f32) -> impl IntoElement {
+    canvas(|_, _, _| {}, move |bounds, _, window, _| paint_glyph(glyph, bounds, color, degrees, window))
+        .size(px(size_px))
+        .flex_shrink_0()
+}
+
+/// Direct3D's standard 4x MSAA sample positions, in 1/16 pixel from the centre.
+/// Chromium rasterizes `crispEdges` SVG with GPU MSAA through ANGLE, so a
+/// glyph scaled by a non-integer factor gets these partly covered edge pixels.
+const MSAA_4X: [(f32, f32); 4] = [(-2., -6.), (6., -2.), (-6., 2.), (2., 6.)];
+
+/// `color` at the share of a pixel's MSAA samples that `inside` accepts.
+fn covered(color: Hsla, x: i32, y: i32, inside: impl Fn(f32, f32) -> bool) -> Option<Hsla> {
+    let hits = MSAA_4X.iter().filter(|(dx, dy)| inside(x as f32 + 0.5 + dx / 16., y as f32 + 0.5 + dy / 16.)).count();
+    (hits > 0).then(|| Hsla { a: color.a * hits as f32 / 4., ..color })
+}
+
+/// Paints a glyph over its snapped box, each device pixel covered by the
+/// samples that, turned back by `degrees` about the box centre, fall inside.
+fn paint_glyph(glyph: Glyph, bounds: Bounds<Pixels>, color: Hsla, degrees: f32, window: &mut Window) {
+    let edges = glyph.edges();
+    let (device, scale) = snapped(bounds, window);
+    let (w, h) = (device.size.width as f32, device.size.height as f32);
+    let (sin, cos) = (-degrees).to_radians().sin_cos();
+    paint_runs(window, device, scale, |x, y| {
+        covered(color, x, y, |sx, sy| {
+            let (dx, dy) = (sx - w / 2., sy - h / 2.);
+            let (gx, gy) = (dx * cos - dy * sin + w / 2., dx * sin + dy * cos + h / 2.);
+            edges.winding(gx * glyph.grid as f32 / w, gy * glyph.grid as f32 / h) != 0
+        })
+    });
+}
+
+/// `IconSpinner`: four 7px blocks on the 24 grid, each at `opacity[i]`.
+pub fn spinner(size_px: f32, color: Hsla, opacity: [f32; 4]) -> impl IntoElement {
+    canvas(|_, _, _| {}, move |bounds, _, window, _| {
+        let (device, scale) = snapped(bounds, window);
+        let (w, h) = (device.size.width as f32, device.size.height as f32);
+        let blocks = [(2., 2.), (15., 2.), (15., 15.), (2., 15.)];
+        paint_runs(window, device, scale, |x, y| {
+            // The blocks never share a pixel's samples, so each pixel takes the one it touches.
+            blocks.iter().enumerate().find_map(|(block, &(bx, by))| {
+                let lit = Hsla { a: color.a * opacity[block], ..color };
+                covered(lit, x, y, |sx, sy| {
+                    let (gx, gy) = (sx * 24. / w, sy * 24. / h);
+                    (bx..bx + 7.).contains(&gx) && (by..by + 7.).contains(&gy)
+                })
+            })
+        });
+    })
+    .size(px(size_px))
+    .flex_shrink_0()
+}
+
+/// A solid box with `clip-path` corners cut at 45 degrees by `cut` pixels;
+/// edge pixels the cut crosses are covered by the share of their area inside.
+pub fn cut_corner_box(color: Hsla, cut: f32) -> gpui::Canvas<()> {
+    canvas(|_, _, _| {}, move |bounds, _, window, _| {
+        let (device, scale) = snapped(bounds, window);
+        let (w, h) = (device.size.width, device.size.height);
+        let cut = (cut * scale).round() as i32;
+        let coverage = |x: i32, y: i32| {
+            // Distance into the box along the cut's normal, from the nearest corner.
+            let (cx, cy) = (x.min(w - 1 - x), y.min(h - 1 - y));
+            let d = (cx + cy + 2 - cut) as f32;
+            if d <= 0. {
+                0.
+            } else if d >= 2. {
+                1.
+            } else if d <= 1. {
+                d * d / 2.
+            } else {
+                1. - (2. - d) * (2. - d) / 2.
+            }
+        };
+        paint_runs(window, device, scale, |x, y| {
+            let a = coverage(x, y);
+            (a > 0.).then(|| Hsla { a: color.a * a, ..color })
+        });
+    })
 }
 
 /// An element showing a bitmap scaled with nearest-neighbour sampling.
@@ -306,6 +398,9 @@ pub struct Panel {
     /// Listed as in CSS: the first is drawn on top.
     pub outer: Vec<Shadow>,
     pub inset: Vec<Shadow>,
+    /// Receives the padding box when painted, for children that repaint this
+    /// background (see [`Veil`]).
+    pub record: Option<Rc<Cell<Bounds<Pixels>>>>,
 }
 
 impl Panel {
@@ -330,6 +425,9 @@ impl Panel {
             }
         }
         let padding = grow(bounds, -self.border);
+        if let Some(record) = &self.record {
+            record.set(padding);
+        }
         match self.background {
             Some(Fill::Solid(color)) => window.paint_quad(fill(bounds, color)),
             Some(Fill::Gradient(angle, from, to)) => {
@@ -350,6 +448,45 @@ impl Panel {
     }
 }
 
+/// CSS `opacity` on a box: paints the backdrop behind it at `1 - opacity`
+/// over what the box painted, which is the same blend for opaque layers.
+/// The backdrop is a parent [`Panel`]'s background, over the box and its outer shadows.
+#[derive(Clone)]
+pub struct Veil {
+    pub backdrop: Fill,
+    /// The backdrop's padding box, from [`Panel::record`].
+    pub area: Rc<Cell<Bounds<Pixels>>>,
+    pub opacity: f32,
+    pub outer: Vec<Shadow>,
+}
+
+impl Veil {
+    /// An element to add last to the faded box.
+    pub fn element(self) -> impl IntoElement {
+        canvas(|_, _, _| {}, move |bounds, _, window, _| {
+            let alpha = 1. - self.opacity;
+            let fade = |c: Hsla| Hsla { a: c.a * alpha, ..c };
+            let area = self.area.get();
+            let background: Background = match self.backdrop {
+                Fill::Solid(c) => fade(c).into(),
+                Fill::Gradient(angle, from, to) => css_linear_gradient(angle, fade(from), fade(to), area),
+            };
+            let painted = std::iter::once(bounds).chain(self.outer.iter().map(|s| grow(offset(bounds, s.dx, s.dy), s.spread)));
+            for region in disjoint(painted.collect()) {
+                // A gradient is laid out over its own box, so paint that box and mask it.
+                let quad = if matches!(self.backdrop, Fill::Gradient(..)) { area } else { region };
+                window.with_content_mask(Some(ContentMask { bounds: region }), |window| {
+                    window.paint_quad(fill(quad, background.clone()));
+                });
+            }
+        })
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+}
+
 fn offset(b: Bounds<Pixels>, dx: f32, dy: f32) -> Bounds<Pixels> {
     Bounds { origin: b.origin + point(px(dx), px(dy)), size: b.size }
 }
@@ -359,6 +496,29 @@ fn grow(b: Bounds<Pixels>, by: f32) -> Bounds<Pixels> {
         origin: b.origin - point(px(by), px(by)),
         size: size(b.size.width + px(2. * by), b.size.height + px(2. * by)).max(&size(px(0.), px(0.))),
     }
+}
+
+/// The union of `rects` as rectangles that do not overlap, band by band.
+fn disjoint(rects: Vec<Bounds<Pixels>>) -> Vec<Bounds<Pixels>> {
+    let mut ys: Vec<Pixels> = rects.iter().flat_map(|r| [r.top(), r.bottom()]).collect();
+    ys.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    ys.dedup();
+    let mut parts = Vec::new();
+    for band in ys.windows(2) {
+        let (top, bottom) = (band[0], band[1]);
+        let mut spans: Vec<(Pixels, Pixels)> =
+            rects.iter().filter(|r| r.top() <= top && r.bottom() >= bottom).map(|r| (r.left(), r.right())).collect();
+        spans.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        let mut merged: Vec<(Pixels, Pixels)> = Vec::new();
+        for (left, right) in spans {
+            match merged.last_mut() {
+                Some(last) if left <= last.1 => last.1 = last.1.max(right),
+                _ => merged.push((left, right)),
+            }
+        }
+        parts.extend(merged.into_iter().map(|(l, r)| Bounds { origin: point(l, top), size: size(r - l, bottom - top) }));
+    }
+    parts
 }
 
 /// `area` minus `hole`, as up to four rectangles.
@@ -381,6 +541,16 @@ fn subtract(area: Bounds<Pixels>, hole: Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disjoint_covers_a_ring_and_its_offset_copy_once() {
+        let b = |l: f32, t: f32, w: f32, h: f32| Bounds { origin: point(px(l), px(t)), size: size(px(w), px(h)) };
+        let parts = disjoint(vec![b(0., 0., 10., 10.), b(-3., -3., 16., 16.), b(3., 5., 10., 10.)]);
+        let area: f32 = parts.iter().map(|p| f32::from(p.size.width) * f32::from(p.size.height)).sum();
+        // The offset box (3..13, 5..15) overlaps the ring (-3..13, -3..13) in 10 x 8.
+        let overlap = 10. * 8.;
+        assert_eq!(area, 256. + 100. - overlap);
+    }
 
     #[test]
     fn plus_glyph_fills_its_cross_at_native_size() {

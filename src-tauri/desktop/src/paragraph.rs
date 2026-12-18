@@ -14,13 +14,21 @@ use std::{cell::RefCell, rc::Rc};
 
 /// Text in the inherited text style, wrapped and aligned as CSS would.
 pub fn paragraph(text: impl Into<SharedString>) -> Paragraph {
-    Paragraph { text: text.into(), style: StyleRefinement::default(), lines: Rc::default() }
+    Paragraph { text: text.into(), style: StyleRefinement::default(), lines: Rc::default(), even: false }
+}
+
+/// A control's label: its box rounds up to an even width and its text sits at
+/// the left, so centring it never puts the text on a half pixel
+/// (`width: calc-size(max-content, round(up, size, 2px)); text-align: left`).
+pub fn label(text: impl Into<SharedString>) -> Paragraph {
+    Paragraph { even: true, ..paragraph(text) }
 }
 
 pub struct Paragraph {
     text: SharedString,
     style: StyleRefinement,
     lines: Rc<RefCell<Vec<SharedString>>>,
+    even: bool,
 }
 
 /// Breaks `text` into lines no wider than `max` (unless one word is), where
@@ -71,7 +79,7 @@ impl Element for Paragraph {
         let mut style = Style::default();
         style.refine(&self.style);
         let text_style = window.text_style();
-        let (text, lines) = (self.text.clone(), self.lines.clone());
+        let (text, lines, even) = (self.text.clone(), self.lines.clone(), self.even);
         let layout = window.request_measured_layout(style, move |known, available, window, _| {
             let max = known.width.or(match available.width {
                 AvailableSpace::Definite(width) => Some(width),
@@ -82,7 +90,8 @@ impl Element for Paragraph {
             let widest = broken.iter().map(|line| line_width(line, &text_style, window)).max().unwrap_or_default();
             let line_height = text_style.line_height_in_pixels(window.rem_size());
             *lines.borrow_mut() = broken.into_iter().map(SharedString::from).collect();
-            size(known.width.unwrap_or(widest), line_height * lines.borrow().len() as f32)
+            let width = known.width.unwrap_or(if even { px((f32::from(widest) / 2.).ceil() * 2.) } else { widest });
+            size(width, line_height * lines.borrow().len() as f32)
         });
         let _ = cx;
         (layout, ())
@@ -108,7 +117,7 @@ impl Element for Paragraph {
             let shaped = window.text_system().shape_line(line.clone(), font_size, &[style.to_run(line.len())], None);
             let free = bounds.size.width - shaped.width;
             let x = bounds.left()
-                + match style.text_align {
+                + match if self.even { TextAlign::Left } else { style.text_align } {
                     TextAlign::Center => free / 2.,
                     TextAlign::Right => free,
                     TextAlign::Left => px(0.),
