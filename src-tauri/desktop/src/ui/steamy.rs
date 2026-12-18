@@ -50,7 +50,7 @@ pub fn page(state: &AppState, workspace_width: f32, hovered: Option<&'static str
 }
 
 /// `.tool-back`: brightens and slides left on hover, further while pressed.
-fn back_button(cx: &mut Context<RbxApp>) -> impl IntoElement {
+pub(super) fn back_button(cx: &mut Context<RbxApp>) -> impl IntoElement {
     let element = div()
         .id("tool-back")
         .relative()

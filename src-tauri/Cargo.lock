@@ -5714,6 +5714,7 @@ dependencies = [
  "miniz_oxide 0.8.9",
  "raw-window-handle",
  "rbx-core",
+ "serde_json",
  "windows 0.62.2",
  "windows-sys 0.61.2",
 ]

@@ -19,6 +19,12 @@ fn main() {
     }
     rbx_core::timings::anchor_process_start();
     rbx_core::timings::mark("app.run");
+    // `--dump-loadshare <scene>` prints a LoadShare fixture, for the web UI to show the same.
+    if let Some(scene) = std::env::args().skip_while(|arg| arg != "--dump-loadshare").nth(1) {
+        let status = model::fixtures::loadshare(&scene).expect("unknown LoadShare scene");
+        println!("{}", serde_json::to_string(&status).expect("the status serializes"));
+        return;
+    }
     let Some(_instance) = single_instance::acquire() else {
         return;
     };

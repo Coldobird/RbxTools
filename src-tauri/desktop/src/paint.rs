@@ -53,6 +53,24 @@ pub fn current_icon(glyph: Glyph, size_px: f32) -> impl IntoElement {
     .flex_shrink_0()
 }
 
+/// [`current_icon`] inside a `.ui-label`, whose `#pixel-type` filter
+/// (`feFuncA type="discrete" tableValues="0 1"`) makes each pixel's coverage
+/// fully on from one half up, else off.
+pub fn label_icon(glyph: Glyph, size_px: f32) -> impl IntoElement {
+    canvas(|_, _, _| {}, move |bounds, _, window, _| {
+        let color = window.text_style().color;
+        let edges = glyph.edges();
+        let (device, scale) = snapped(bounds, window);
+        let (w, h) = (device.size.width as f32, device.size.height as f32);
+        paint_runs(window, device, scale, |x, y| {
+            let sampled = covered(color, x, y, |sx, sy| edges.winding(sx * glyph.grid as f32 / w, sy * glyph.grid as f32 / h) != 0)?;
+            (sampled.a >= color.a * 0.5).then_some(color)
+        });
+    })
+    .size(px(size_px))
+    .flex_shrink_0()
+}
+
 /// [`icon`] turned by `degrees` about its centre (`transform: rotate()`).
 pub fn rotated_icon(glyph: Glyph, size_px: f32, color: Hsla, degrees: f32) -> impl IntoElement {
     canvas(|_, _, _| {}, move |bounds, _, window, _| paint_glyph(glyph, bounds, color, degrees, window))

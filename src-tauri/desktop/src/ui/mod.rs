@@ -1,8 +1,10 @@
 //! The window: sidebar, current page, the landscape behind them, notices and dialogs.
 
 mod controller;
+mod input;
 mod landscape;
 mod library;
+mod loadshare;
 mod modal;
 mod sidebar;
 mod steamy;
@@ -48,7 +50,7 @@ actions!(rbx_tools, [Dismiss, ToggleTestView]);
 /// The backend services, shared by every view.
 pub struct Services {
     pub steam: Arc<AppService>,
-    pub fast_send: FastSendService,
+    pub fast_send: Arc<FastSendService>,
 }
 
 impl Global for Services {}
@@ -58,6 +60,8 @@ impl Global for Services {}
 /// With `screenshot`, the window opens off-screen, renders once to that PNG
 /// file and quits (needs the `screenshot` feature).
 pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<std::path::PathBuf>) {
+    // `--scene keys=...`: keystrokes a screenshot types first, space-separated (`shift-a`, `backspace`).
+    let keys: Vec<String> = scenes.iter().filter(|(name, _)| name == "keys").flat_map(|(_, value)| value.split(' ').map(str::to_owned)).collect();
     gpui_platform::application().run(move |cx: &mut App| {
         timings::mark("app.setup.start");
         if let Some(folder) = paths::log_dir() {
@@ -67,12 +71,13 @@ pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<st
         let preferences = PreferencesStore::open(&config).expect("Could not open the preferences folder");
         cx.set_global(Services {
             steam: Arc::new(AppService::new(LocalSteam::new(), preferences)),
-            fast_send: FastSendService::new(Some(config)),
+            fast_send: Arc::new(FastSendService::new(Some(config))),
         });
         assets::load_fonts(cx);
         // Grayscale keeps the pixel fonts' edges whole at their native sizes.
         cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
         cx.bind_keys([KeyBinding::new("escape", Dismiss, None), KeyBinding::new("ctrl-shift-t", ToggleTestView, None)]);
+        input::bind_keys(cx);
         timings::mark("app.setup.end");
 
         cx.on_app_quit(|cx| {
@@ -101,7 +106,7 @@ pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<st
             let window = cx.update(move |cx| {
                 cx.open_window(options, move |window, cx| {
                     let mut state = AppState::initial(test_view);
-                    for (name, value) in scenes.iter().filter(|_| test_view) {
+                    for (name, value) in scenes.iter().filter(|(name, _)| test_view && !name.starts_with("loadshare") && name != "keys") {
                         if let Err(error) = crate::model::testview::apply(&mut state, name, value) {
                             eprintln!("{error}");
                         }
@@ -116,7 +121,9 @@ pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<st
                             }
                         })
                         .detach();
+                        let loadshare = loadshare::LoadShare::new(!test_view, window, cx);
                         let mut app = RbxApp {
+                            loadshare,
                             state,
                             hovered: None,
                             background: Background::default(),
@@ -125,6 +132,11 @@ pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<st
                             redraw: None,
                             sidebar_icon: None,
                         };
+                        for (name, value) in scenes.iter().filter(|(name, _)| test_view && name.starts_with("loadshare")) {
+                            if let Err(error) = app.apply_loadshare_scene(name, value) {
+                                eprintln!("{error}");
+                            }
+                        }
                         app.start(cx);
                         app
                     })
@@ -133,7 +145,7 @@ pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<st
             .await
             .expect("Unable to open the RBX Tools window");
             if let Some(path) = screenshot {
-                save_screenshot(window, path, cx).await;
+                save_screenshot(window, path, keys, cx).await;
                 return;
             }
             timings::mark("app.ready");
@@ -145,10 +157,22 @@ pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<st
 
 /// Waits for the window to settle, then writes its frame to `path` and quits.
 #[cfg(feature = "screenshot")]
-async fn save_screenshot(window: gpui::WindowHandle<RbxApp>, path: std::path::PathBuf, cx: &mut gpui::AsyncApp) {
+async fn save_screenshot(window: gpui::WindowHandle<RbxApp>, path: std::path::PathBuf, keys: Vec<String>, cx: &mut gpui::AsyncApp) {
     // Windows gives a window placed off every display a default size.
     let _ = window.update(cx, |_, window, _| window.resize(size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1))));
-    cx.background_executor().timer(Duration::from_millis(1500)).await;
+    cx.background_executor().timer(Duration::from_millis(500)).await;
+    for key in keys {
+        let source: &'static str = Box::leak(key.into_boxed_str());
+        match gpui::Keystroke::parse(source) {
+            Ok(keystroke) => {
+                // The untyped handle doesn't hold the root view, which the keystroke's handlers update.
+                let _ = cx.update_window(window.into(), |_, window, cx| window.dispatch_keystroke(keystroke, cx));
+            }
+            Err(error) => eprintln!("Bad key {source}: {error}"),
+        }
+        cx.background_executor().timer(Duration::from_millis(20)).await;
+    }
+    cx.background_executor().timer(Duration::from_millis(1000)).await;
     let image = window.update(cx, |_, window, _| window.render_to_image());
     match image {
         Ok(Ok(image)) => image.save(&path).unwrap_or_else(|error| eprintln!("Could not save {}: {error}", path.display())),
@@ -158,7 +182,7 @@ async fn save_screenshot(window: gpui::WindowHandle<RbxApp>, path: std::path::Pa
 }
 
 #[cfg(not(feature = "screenshot"))]
-async fn save_screenshot(_: gpui::WindowHandle<RbxApp>, _: std::path::PathBuf, cx: &mut gpui::AsyncApp) {
+async fn save_screenshot(_: gpui::WindowHandle<RbxApp>, _: std::path::PathBuf, _: Vec<String>, cx: &mut gpui::AsyncApp) {
     eprintln!("This build cannot take screenshots; build it with --features screenshot.");
     cx.update(|cx| cx.quit());
 }
@@ -180,6 +204,7 @@ pub fn window_is_minimized(hwnd: isize) -> bool {
 
 pub struct RbxApp {
     pub(crate) state: AppState,
+    loadshare: loadshare::LoadShare,
     /// The hovered control's id; boxes painted by `Panel` change colour on hover.
     pub(crate) hovered: Option<&'static str>,
     background: Background,
@@ -255,10 +280,14 @@ impl Render for RbxApp {
         let page = match self.state.page {
             Page::Library => library::page(&self.state, workspace_width, hovered, cx).into_any_element(),
             Page::Steamy => steamy::page(&self.state, workspace_width, hovered, cx).into_any_element(),
-            // shortcut: LoadShare arrives in the next port phase; until then it says so.
-            Page::LoadShare => text(div(), Type::BODY).child("This page is not ported yet.").into_any_element(),
+            Page::LoadShare => loadshare::page(self, f32::from(viewport.height), cx),
         };
-        let modal = self.state.modal.map(|modal| modal::layer(self, modal, viewport_width, cx));
+        self.sync_loadshare_fields(window, cx);
+        let modal = match (&self.loadshare.state.confirm, self.state.modal) {
+            (Some(confirm), _) => Some(modal::confirm_layer(self, &confirm.clone(), viewport_width, cx).into_any_element()),
+            (None, Some(modal)) => Some(modal::layer(self, modal, viewport_width, cx).into_any_element()),
+            (None, None) => None,
+        };
         let toasts = toasts::stack(self, viewport_width, cx);
         let content = div()
             .absolute()

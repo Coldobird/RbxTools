@@ -25,7 +25,8 @@ mod upload;
 use crate::Error;
 use code::GroupCode;
 use download::Download;
-use group::{Group, GroupPhase, Identity};
+pub use group::GroupPhase;
+use group::{Group, Identity};
 use manifest::Manifest;
 use protocol::{tidy_name, ItemInfo, MemberInfo, NAME_LIMIT};
 use serde::Serialize;
@@ -42,78 +43,78 @@ use upload::Share;
 /// The most members a saved group remembers.
 const MEMBER_LIMIT: usize = 32;
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FastSendStatus {
     /// Your name in every group: the one you chose, else this computer's.
-    name: String,
-    save_folder: String,
-    groups: Vec<GroupEntry>,
+    pub name: String,
+    pub save_folder: String,
+    pub groups: Vec<GroupEntry>,
     /// The group this computer is in, or the one that just ended on its own.
-    group: Option<GroupStatus>,
+    pub group: Option<GroupStatus>,
     /// Downloads in the current group, newest first.
-    downloads: Vec<DownloadStatus>,
+    pub downloads: Vec<DownloadStatus>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupEntry {
-    id: String,
-    name: String,
+    pub id: String,
+    pub name: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupStatus {
-    id: String,
-    name: String,
-    code: String,
+    pub id: String,
+    pub name: String,
+    pub code: String,
     /// `connecting`, `connected` or `failed`.
-    phase: GroupPhase,
-    error: Option<String>,
+    pub phase: GroupPhase,
+    pub error: Option<String>,
     /// Downloads from this computer running now.
-    uploads: u32,
-    members: Vec<MemberStatus>,
+    pub uploads: u32,
+    pub members: Vec<MemberStatus>,
     /// Names of members seen here before who aren't online now.
-    offline: Vec<String>,
-    items: Vec<ItemStatus>,
+    pub offline: Vec<String>,
+    pub items: Vec<ItemStatus>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemberStatus {
-    id: u32,
-    name: String,
-    you: bool,
+    pub id: u32,
+    pub name: String,
+    pub you: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemStatus {
-    id: String,
-    name: String,
-    owner: String,
-    total_bytes: u64,
-    file_count: u64,
-    folder: bool,
-    mine: bool,
+    pub id: String,
+    pub name: String,
+    pub owner: String,
+    pub total_bytes: u64,
+    pub file_count: u64,
+    pub folder: bool,
+    pub mine: bool,
     /// Members downloading it from this computer, for your own items.
-    uploads: u32,
+    pub uploads: u32,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadStatus {
-    item: String,
-    name: String,
-    owner: String,
+    pub item: String,
+    pub name: String,
+    pub owner: String,
     /// `starting`, `transferring`, `pausing`, `paused`, `done` or `failed`.
-    phase: String,
-    total_bytes: u64,
-    done_bytes: u64,
-    bytes_per_second: f64,
-    file_count: u64,
-    error: Option<String>,
+    pub phase: String,
+    pub total_bytes: u64,
+    pub done_bytes: u64,
+    pub bytes_per_second: f64,
+    pub file_count: u64,
+    pub error: Option<String>,
 }
 
 pub struct FastSendService {

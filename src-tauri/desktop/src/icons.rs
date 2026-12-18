@@ -24,3 +24,11 @@ pub const CLOSE: Glyph = Glyph { grid: 24, path: "M7 19H5V17H7V19ZM19 19H17V17H1
 pub const WIFI_OFF: Glyph = Glyph { grid: 13, path: "M0 0h1v1h-1zM1 1h1v1h-1zM3 1h7v1h-7zM2 2h1v1h-1zM10 2h1v1h-1zM1 3h1v1h-1zM3 3h1v1h-1zM11 3h1v1h-1zM0 4h1v1h-1zM4 4h5v1h-5zM12 4h1v1h-1zM3 5h1v1h-1zM5 5h1v1h-1zM9 5h1v1h-1zM2 6h1v1h-1zM6 6h1v1h-1zM10 6h1v1h-1zM5 7h3v1h-3zM4 8h1v1h-1zM8 8h1v1h-1zM9 9h1v1h-1zM6 10h1v1h-1zM10 10h1v1h-1zM11 11h1v1h-1zM12 12h1v1h-1z" };
 /// LoadShare's mark: a two-way folder on a 20 grid (src/addons/fastSend/art/mark.txt).
 pub const LOADSHARE: Glyph = Glyph { grid: 20, path: "M2 2h6v1h-6zM1 3h8v1h-8zM1 4h17v1h-17zM1 5h18v1h-18zM12 6h7v1h-7zM1 6h10v2h-10zM13 7h6v1h-6zM1 8h4v1h-4zM14 8h5v1h-5zM13 9h6v1h-6zM1 9h10v2h-10zM12 10h7v1h-7zM1 11h7v1h-7zM9 11h10v2h-10zM1 12h6v1h-6zM1 13h5v1h-5zM15 13h4v1h-4zM1 14h6v1h-6zM9 14h10v2h-10zM1 15h7v1h-7zM1 16h18v1h-18zM2 17h16v1h-16z" };
+
+/// LoadShare's connected badge (`art/connected.txt`), one glyph per colour, shown at 2x.
+pub const CONNECTED_BADGE: [(Glyph, u32); 4] = [
+    (Glyph { grid: 19, path: "M0 0h19v1h-19zM0 1h5v1h-5zM0 2h2v3h-2zM0 5h1v13h-1z" }, 0xd9efb6),
+    (Glyph { grid: 19, path: "M5 1h13v1h-13zM2 2h16v2h-16zM2 4h4v1h-4zM13 4h5v1h-5zM1 5h4v1h-4zM6 5h7v1h-7zM14 5h4v1h-4zM1 6h3v1h-3zM5 6h9v1h-9zM15 6h3v1h-3zM1 7h2v1h-2zM4 7h3v1h-3zM12 7h3v1h-3zM16 7h2v1h-2zM1 8h5v1h-5zM7 8h5v1h-5zM13 8h5v1h-5zM1 9h4v1h-4zM6 9h7v1h-7zM14 9h4v1h-4zM1 10h7v1h-7zM11 10h7v1h-7zM1 11h6v1h-6zM8 11h3v1h-3zM12 11h6v1h-6zM1 12h17v1h-17zM1 13h8v1h-8zM10 13h8v1h-8zM1 14h16v3h-16zM1 17h13v1h-13z" }, 0xbed79e),
+    (Glyph { grid: 19, path: "M18 1h1v13h-1zM17 14h2v3h-2zM14 17h5v1h-5zM0 18h19v1h-19z" }, 0x9fbd7f),
+    (Glyph { grid: 19, path: "M6 4h7v1h-7zM5 5h1v1h-1zM13 5h1v1h-1zM4 6h1v1h-1zM14 6h1v1h-1zM3 7h1v1h-1zM7 7h5v1h-5zM15 7h1v1h-1zM6 8h1v1h-1zM12 8h1v1h-1zM5 9h1v1h-1zM13 9h1v1h-1zM8 10h3v1h-3zM7 11h1v1h-1zM11 11h1v1h-1zM9 13h1v1h-1z" }, 0x351d28),
+];

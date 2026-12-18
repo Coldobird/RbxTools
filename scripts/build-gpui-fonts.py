@@ -15,7 +15,7 @@ out = fonts / "ttf"
 out.mkdir(exist_ok=True)
 
 # Faces used with 1px tracking, at their native size (pixels per em).
-TRACKED = {"rbx-cartridge.woff2": 8, "rbx-cartridge-10.woff2": 10}
+TRACKED = {"rbx-cartridge.woff2": 8, "rbx-cartridge-10.woff2": 10, "rbx-cartridge-10-semibold.woff2": 10}
 
 
 def rename(font: TTFont, suffix: str) -> None:

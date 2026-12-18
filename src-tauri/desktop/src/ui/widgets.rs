@@ -136,6 +136,22 @@ pub fn button(
     cx: &mut Context<RbxApp>,
     on_click: impl Fn(&mut RbxApp, &mut Context<RbxApp>) + 'static,
 ) -> Stateful<Div> {
+    icon_button(id, style, None, text_label, enabled, hovered, backdrop, cx, on_click)
+}
+
+/// A shared-style button with artwork before its label.
+#[allow(clippy::too_many_arguments)]
+pub fn icon_button(
+    id: &'static str,
+    style: &ButtonStyle,
+    leading: Option<AnyElement>,
+    text_label: impl Into<SharedString>,
+    enabled: bool,
+    hovered: Option<&'static str>,
+    backdrop: &Backdrop,
+    cx: &mut Context<RbxApp>,
+    on_click: impl Fn(&mut RbxApp, &mut Context<RbxApp>) + 'static,
+) -> Stateful<Div> {
     let hover = enabled && hovered == Some(id);
     let panel = Panel {
         background: Some(Fill::Solid(color(if hover { style.hover_background } else { style.background }))),
@@ -155,6 +171,7 @@ pub fn button(
         .py(px(style.padding.0 + style.border))
         .px(px(style.padding.1 + style.border))
         .text_color(color(if hover { style.hover_text } else { style.text }))
+        .children(leading)
         .child(label(text_label));
     let element = fade_when_disabled(element, enabled, backdrop, shadows(style.outer));
     clickable(track_hover(element, id, cx), enabled, cx, on_click)
@@ -171,6 +188,14 @@ pub fn fade_when_disabled(element: Stateful<Div>, enabled: bool, backdrop: &Back
 /// A `.ui-label` beside artwork: its letters sit 1px low to centre their ink.
 pub fn nudged(element: impl IntoElement) -> Div {
     div().relative().top(px(1.)).child(element)
+}
+
+/// `pixel-spinner-chase`: each block lit for the first quarter of its 1.2s cycle, 0.3s apart.
+/// The caller keeps redrawing while it shows.
+pub fn chase(size: f32, ink: gpui::Hsla) -> AnyElement {
+    let t = now_ms();
+    let lit = |block: u64| if (t + 300 * block) % 1200 < 300 { 1. } else { 0.3 };
+    spinner(size, ink, [lit(0), lit(1), lit(2), lit(3)]).into_any_element()
 }
 
 /// Where a status icon is shown; the sidebar draws larger 24-grid icons.
@@ -204,10 +229,7 @@ impl StatusIcon {
             // `pixel-restart-spin`: a turn in 8 steps every 1.2s.
             Self::Restarting => rotated_icon(icons::RESTART, size, ink, 45. * ((t % 1200) / 150) as f32).into_any_element(),
             // `pixel-spinner-chase`: each block lit for the first quarter of its 1.2s cycle, 0.3s apart.
-            Self::Connecting => {
-                let lit = |block: u64| if (t + 300 * block) % 1200 < 300 { 1. } else { 0.3 };
-                spinner(size, ink, [lit(0), lit(1), lit(2), lit(3)]).into_any_element()
-            }
+            Self::Connecting => chase(size, ink),
             Self::Running => icon(icons::PLAY, size, ink).into_any_element(),
             Self::Offline => icon(icons::WIFI_OFF, 13., ink).into_any_element(),
             Self::Connected => icon(icons::WIFI, 13., ink).into_any_element(),

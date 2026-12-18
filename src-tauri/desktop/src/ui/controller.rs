@@ -203,11 +203,15 @@ impl RbxApp {
 
     pub fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.state.page = page;
+        self.loadshare_shown(page == Page::LoadShare, cx);
         cx.notify();
     }
 
     pub fn open_modal(&mut self, modal: Modal, cx: &mut Context<Self>) {
         self.state.modal = Some(modal);
+        if modal == Modal::Settings {
+            self.load_loadshare(cx);
+        }
         cx.notify();
     }
 
@@ -248,6 +252,8 @@ impl RbxApp {
             return;
         }
         self.state = AppState::initial(!self.state.test_view);
+        self.loadshare.reset(!self.state.test_view);
+        self.loadshare_shown(false, cx);
         self.start(cx);
         cx.notify();
     }
