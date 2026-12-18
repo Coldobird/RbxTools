@@ -17,7 +17,7 @@ path = "src/main.rs"
 test = false
 
 [workspace]
-members = ["core"]
+members = ["core", "desktop"]
 
 # The one app version; every crate in the workspace shares it.
 [workspace.package]

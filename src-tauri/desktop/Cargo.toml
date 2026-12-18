@@ -1,0 +1,27 @@
+[package]
+name = "rbx-desktop"
+version.workspace = true
+description = "RBX Tools' native GPUI desktop app"
+edition = "2021"
+publish = false
+
+[[bin]]
+# Renamed to rbx-tools when it replaces the Tauri shell.
+name = "rbx-tools-gpui"
+path = "src/main.rs"
+
+[dependencies]
+rbx-core = { path = "../core" }
+gpui = { version = "=0.3.0", default-features = false }
+gpui_platform = "=0.3.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
+miniz_oxide = "0.8"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+miniz_oxide = "0.8"
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"

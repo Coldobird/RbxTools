@@ -79,3 +79,10 @@ Regenerate with `python scripts/build-pixel-font.py` after `npm ci` and
 `python -m pip install fonttools==4.66.1 brotli==1.2.0`. Generated WOFF2 files are
 checked in, so normal application builds do not require Python. The script
 also copies the original license to public/fonts/OFL.txt for distribution.
+
+## TrueType copies for the native app
+
+The GPUI app cannot load WOFF2, and GPUI has no letter-spacing. After changing
+any WOFF2 font, run `python scripts/build-gpui-fonts.py`: it writes TrueType
+copies to `ttf/`, plus "Tracked" families of the 8 and 10px regular faces with
+every advance one pixel wider (the 1px tracking of body text).

@@ -132,6 +132,8 @@ UI tests (`tests/ui/`) drive the app through `support/` page objects (`SteamyFri
 
 Desktop shell (`src-tauri/src/`): the Tauri builder, the commands the web interface calls, and add-on registration. It holds no backend logic.
 
+Native GPUI app (`src-tauri/desktop/`, the `rbx-desktop` crate, in progress on the `gpui-port` branch): the same window drawn with GPUI over `rbx-core`. `theme.rs` holds the design values as the web UI computes them, `paint.rs` draws what GPUI's styles cannot (CSS gradients, inset shadows, crisp pixel glyphs and bitmaps), and `paragraph.rs` wraps text as CSS does. It uses the Tauri build's data folders (`dev.rbxtools.desktop`) and draws the fonts from `assets/fonts/ttf`.
+
 Backend (`src-tauri/core/`, the `rbx-core` crate, free of any UI toolkit). The shell and its workspace share one version (`[workspace.package]` in `src-tauri/Cargo.toml`). Every operation fails with one `Error` type (`error.rs`): a kind the interface reacts to, plus a message for the user.
 
 - `app/`: `AppService` (status, network pause, restart, update) over the `SteamControl` trait, with `LocalSteam` as the real Steam; and `PreferencesStore`.

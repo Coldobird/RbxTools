@@ -1,0 +1,151 @@
+//! Wrapping text laid out as CSS does it.
+//!
+//! GPUI's line wrapper sums single-character widths (so it ignores kerning) and
+//! counts the space after a line's last word. CSS measures each line as shaped
+//! text and lets trailing spaces hang, so its lines break and centre differently.
+//! [`Paragraph`] breaks greedily at spaces on shaped widths, like CSS
+//! `white-space: normal`, and draws each line from a whole pixel.
+
+use gpui::{
+    point, px, size, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectorElementId,
+    LayoutId, Pixels, Refineable, SharedString, Style, StyleRefinement, Styled, TextAlign, TextStyle, Window,
+};
+use std::{cell::RefCell, rc::Rc};
+
+/// Text in the inherited text style, wrapped and aligned as CSS would.
+pub fn paragraph(text: impl Into<SharedString>) -> Paragraph {
+    Paragraph { text: text.into(), style: StyleRefinement::default(), lines: Rc::default() }
+}
+
+pub struct Paragraph {
+    text: SharedString,
+    style: StyleRefinement,
+    lines: Rc<RefCell<Vec<SharedString>>>,
+}
+
+/// Breaks `text` into lines no wider than `max` (unless one word is), where
+/// `width` measures a candidate line without its trailing space.
+fn break_lines(text: &str, max: Option<f32>, width: impl Fn(&str) -> f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split(' ').filter(|word| !word.is_empty()) {
+        if line.is_empty() {
+            line = word.to_owned();
+            continue;
+        }
+        let candidate = format!("{line} {word}");
+        if max.is_some_and(|max| width(&candidate) > max) {
+            lines.push(std::mem::replace(&mut line, word.to_owned()));
+        } else {
+            line = candidate;
+        }
+    }
+    lines.push(line);
+    lines
+}
+
+fn line_width(text: &str, style: &TextStyle, window: &Window) -> Pixels {
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    window.text_system().shape_line(text.to_owned().into(), font_size, &[style.to_run(text.len())], None).width
+}
+
+impl Element for Paragraph {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let mut style = Style::default();
+        style.refine(&self.style);
+        let text_style = window.text_style();
+        let (text, lines) = (self.text.clone(), self.lines.clone());
+        let layout = window.request_measured_layout(style, move |known, available, window, _| {
+            let max = known.width.or(match available.width {
+                AvailableSpace::Definite(width) => Some(width),
+                AvailableSpace::MinContent => Some(px(0.)),
+                AvailableSpace::MaxContent => None,
+            });
+            let broken = break_lines(&text, max.map(f32::from), |line| f32::from(line_width(line, &text_style, window)));
+            let widest = broken.iter().map(|line| line_width(line, &text_style, window)).max().unwrap_or_default();
+            let line_height = text_style.line_height_in_pixels(window.rem_size());
+            *lines.borrow_mut() = broken.into_iter().map(SharedString::from).collect();
+            size(known.width.unwrap_or(widest), line_height * lines.borrow().len() as f32)
+        });
+        let _ = cx;
+        (layout, ())
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut Window, _: &mut App) {}
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let line_height = style.line_height_in_pixels(window.rem_size());
+        let scale = window.scale_factor();
+        for (index, line) in self.lines.borrow().iter().enumerate() {
+            let shaped = window.text_system().shape_line(line.clone(), font_size, &[style.to_run(line.len())], None);
+            let free = bounds.size.width - shaped.width;
+            let x = bounds.left()
+                + match style.text_align {
+                    TextAlign::Center => free / 2.,
+                    TextAlign::Right => free,
+                    TextAlign::Left => px(0.),
+                };
+            // Whole device pixels keep the pixel font's strokes whole.
+            let x = px((f32::from(x) * scale).round() / scale);
+            let origin = point(x, bounds.top() + line_height * index as f32);
+            let _ = shaped.paint(origin, line_height, TextAlign::Left, None, window, cx);
+        }
+    }
+}
+
+impl Styled for Paragraph {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::break_lines;
+
+    /// Four pixels per character, like a monospace face.
+    fn width(line: &str) -> f32 {
+        line.len() as f32 * 4.
+    }
+
+    #[test]
+    fn a_word_that_fits_without_its_trailing_space_stays_on_the_line() {
+        // "ab cd" is 20 wide; with the space after it, 24. CSS lets that space hang.
+        assert_eq!(break_lines("ab cd ef", Some(20.), width), ["ab cd", "ef"]);
+    }
+
+    #[test]
+    fn long_words_overflow_alone_and_no_limit_keeps_one_line() {
+        assert_eq!(break_lines("abcdefgh ij", Some(12.), width), ["abcdefgh", "ij"]);
+        assert_eq!(break_lines("ab cd ef", None, width), ["ab cd ef"]);
+        assert_eq!(break_lines("ab cd", Some(0.), width), ["ab", "cd"]);
+    }
+}
