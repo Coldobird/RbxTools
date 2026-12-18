@@ -9,7 +9,8 @@ use super::{
 use crate::{poll::try_poll_until, Error};
 use std::{thread, time::Duration};
 
-const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(8);
+/// A Steam that just started can take over 8 seconds to act on a shutdown.
+const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
 const APPEAR_DEADLINE: Duration = Duration::from_secs(20);
 const STABLE_FOR: Duration = Duration::from_secs(2);
 
@@ -174,8 +175,8 @@ mod tests {
         let ready = env::var_os("RBX_STEAM_RESTART_FIXTURE_READY")
             .expect("restart fixture must be started by its parent test");
         fs::write(ready, b"ready").unwrap();
-        // Outlive the eight-second graceful-shutdown deadline; the parent ends this process.
-        thread::sleep(Duration::from_secs(30));
+        // Outlive the graceful-shutdown deadline; the parent ends this process.
+        thread::sleep(Duration::from_secs(45));
     }
 
     #[test]
@@ -192,8 +193,9 @@ mod tests {
 
         assert_eq!(result.unwrap_err(), Error::steam_still_running());
         assert!(
-            (Duration::from_secs(7)..=Duration::from_secs(12)).contains(&elapsed),
-            "expected the eight-second shutdown deadline, got {elapsed:?}"
+            (SHUTDOWN_DEADLINE - Duration::from_secs(1)..=SHUTDOWN_DEADLINE + Duration::from_secs(4))
+                .contains(&elapsed),
+            "expected the graceful-shutdown deadline, got {elapsed:?}"
         );
         assert!(
             !loading_ui_called.get(),
