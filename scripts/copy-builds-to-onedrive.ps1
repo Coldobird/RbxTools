@@ -5,7 +5,7 @@ $sharedBuildDirectory = Join-Path $sharedOneDriveRoot "1-My Own\7 - RBX\RBxTools
 # GitHub-hosted runners do not have access to the user's personal OneDrive.
 if (-not (Test-Path -LiteralPath $sharedOneDriveRoot)) {
     Write-Host "Shared OneDrive root is unavailable; skipping local build publish."
-    exit 0
+    return
 }
 
 $release = Join-Path (Split-Path -Parent $PSScriptRoot) "release"

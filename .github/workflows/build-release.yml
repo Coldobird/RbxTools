@@ -36,12 +36,6 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
       - name: Set up Rust
         shell: pwsh
         # GPUI needs a newer Rust than the runner image may have preinstalled.
@@ -52,21 +46,15 @@ jobs:
       - name: Restore Rust build cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri -> target
           shared-key: windows-desktop
 
-      - name: Install dependencies
-        run: npm ci --no-audit --no-fund
-
-      - name: Test frontend
-        run: npm test
-
       - name: Build Windows portable executable
-        run: npm run desktop:build:portable
+        shell: pwsh
+        run: ./scripts/package-desktop.ps1 -Portable
 
       - name: Test native code
         # The same profile as the build, to reuse its release dependencies.
-        run: cargo test --release --manifest-path src-tauri/Cargo.toml -p rbx-core -p rbx-desktop --lib --bins
+        run: cargo test --release --workspace --lib --bins
 
       - name: Determine release target
         id: release
@@ -75,7 +63,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BENCHMARK_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark_only || false }}
         run: |
-          $version = ((cargo pkgid --manifest-path src-tauri/Cargo.toml -p rbx-desktop) -split "[#@]")[-1]
+          $version = ((cargo pkgid -p rbx-desktop) -split "[#@]")[-1]
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Unexpected app version: $version" }
           if ($env:BENCHMARK_ONLY -eq "true") {
             $tag = "v$version"
