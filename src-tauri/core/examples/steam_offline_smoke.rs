@@ -1,7 +1,7 @@
 //! Opt-in live check of the app's offline/online switching.
 //! Usage: steam_offline_smoke <steam.exe> [cycles=3] [offline_s=20]
 use rbx_core::{
-    diagnostics::{LoginChecker, LoginHelper, OfflineSwitch, SteamExecutable},
+    diagnostics::{LoginHelper, OfflineSwitch, SteamExecutable},
     Error,
 };
 use std::{
@@ -23,7 +23,7 @@ fn main() -> Result<(), Error> {
     let hold: u64 = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(20);
     let switch = OfflineSwitch::for_steam(
         &SteamExecutable::new(Path::new(steam))?,
-        Arc::new(LoginChecker::new()),
+        Arc::default(),
     );
     let started = Instant::now();
     switch.go_online()?;

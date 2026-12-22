@@ -90,6 +90,15 @@ impl SteamExecutable {
     pub fn path(&self) -> &Path {
         &self.0
     }
+
+    /// An empty `steam.exe` in a temporary folder.
+    #[cfg(test)]
+    pub fn temporary() -> (tempfile::TempDir, Self) {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("steam.exe");
+        std::fs::write(&path, b"").unwrap();
+        (folder, Self::new(&path).unwrap())
+    }
 }
 
 #[cfg(test)]
@@ -105,33 +114,22 @@ mod tests {
         assert!(SteamExecutable::new(Path::new(r"C:\does-not-exist\steam.exe")).is_err());
     }
 
-    /// Two Steam installations in temporary folders.
-    fn installations() -> (tempfile::TempDir, tempfile::TempDir, PathBuf, PathBuf) {
-        let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let (a, b) = (
-            first.path().join("steam.exe"),
-            second.path().join("steam.exe"),
-        );
-        std::fs::write(&a, b"").unwrap();
-        std::fs::write(&b, b"").unwrap();
-        (first, second, a, b)
-    }
-
     #[test]
     fn a_chosen_location_wins_over_detection_while_steam_is_stopped() {
-        let (_first, _second, chosen, _) = installations();
+        let (_folder, chosen) = SteamExecutable::temporary();
         assert_eq!(
-            SteamExecutable::locate(&[], Some(&chosen)),
-            SteamExecutable::new(&chosen).ok()
+            SteamExecutable::locate(&[], Some(chosen.path())),
+            Some(chosen)
         );
     }
 
     #[test]
     fn a_running_client_wins_over_the_chosen_location() {
-        let (_first, _second, running, chosen) = installations();
+        let (_first, running) = SteamExecutable::temporary();
+        let (_second, chosen) = SteamExecutable::temporary();
         assert_eq!(
-            SteamExecutable::locate(std::slice::from_ref(&running), Some(&chosen)),
-            SteamExecutable::new(&running).ok()
+            SteamExecutable::locate(&[running.path().to_path_buf()], Some(chosen.path())),
+            Some(running)
         );
     }
 }

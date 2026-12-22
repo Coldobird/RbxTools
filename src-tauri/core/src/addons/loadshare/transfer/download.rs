@@ -36,8 +36,7 @@ pub struct Download {
 
 impl Download {
     pub fn new(item: String, group: String, name: String, owner: String, folder: PathBuf) -> Arc<Self> {
-        let transfer = Arc::new(Transfer::new());
-        Arc::new(Self { item, group, name, owner, folder, transfer: Mutex::new(transfer), sockets: Mutex::default(), run: Mutex::default() })
+        Arc::new(Self { item, group, name, owner, folder, transfer: Mutex::default(), sockets: Mutex::default(), run: Mutex::default() })
     }
 
     pub fn folder(&self) -> &Path {
@@ -54,7 +53,7 @@ impl Download {
 
     /// Starts, or resumes, downloading from the sharer at `address`.
     pub fn start(self: &Arc<Self>, address: SocketAddrV6, secret: [u8; 16]) {
-        let transfer = Arc::new(Transfer::new());
+        let transfer = Arc::<Transfer>::default();
         let sockets = Arc::new(Sockets::default());
         *self.transfer.lock().unwrap() = transfer.clone();
         *self.sockets.lock().unwrap() = sockets.clone();

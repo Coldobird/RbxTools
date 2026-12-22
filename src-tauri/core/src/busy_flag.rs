@@ -4,13 +4,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Marks one kind of work as running, so a second request can be refused
 /// instead of queued.
+#[derive(Default)]
 pub struct BusyFlag(AtomicBool);
 
 impl BusyFlag {
-    pub const fn new() -> Self {
-        Self(AtomicBool::new(false))
-    }
-
     /// Claims the flag, or returns `None` when the work is already running.
     /// The flag is released when the returned guard is dropped.
     pub fn try_acquire(&self) -> Option<BusyGuard<'_>> {
@@ -37,7 +34,7 @@ mod tests {
 
     #[test]
     fn a_second_claim_is_refused_until_the_first_guard_drops() {
-        let flag = BusyFlag::new();
+        let flag = BusyFlag::default();
         let guard = flag.try_acquire().expect("the first claim succeeds");
         assert!(flag.is_set());
         assert!(flag.try_acquire().is_none());

@@ -15,6 +15,7 @@ mod windows_path;
 
 pub use executable::SteamExecutable;
 pub use installation::SteamInstallation;
+pub use launcher::launch_through_explorer;
 pub use login::{LoginChecker, LoginHelper};
 pub use offline::OfflineSwitch;
 pub use restart::SteamRestarter;

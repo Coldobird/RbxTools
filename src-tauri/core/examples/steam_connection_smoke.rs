@@ -26,7 +26,7 @@ fn main() -> Result<(), Error> {
     };
     let steam = SteamExecutable::new(Path::new(steam))?;
     let seconds = seconds.parse::<u64>().map_err(|e| e.to_string())?;
-    let login = LoginChecker::new();
+    let login = LoginChecker::default();
     let mut file = File::create(events)?;
     let deadline = Instant::now() + Duration::from_secs(seconds);
     while Instant::now() < deadline {

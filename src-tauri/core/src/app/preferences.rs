@@ -64,10 +64,7 @@ mod tests {
 
     #[test]
     fn a_chosen_location_survives_reopening() {
-        let folder = tempfile::tempdir().unwrap();
-        let steam_path = folder.path().join("steam.exe");
-        std::fs::write(&steam_path, b"").unwrap();
-        let steam = SteamExecutable::new(&steam_path).unwrap();
+        let (folder, steam) = SteamExecutable::temporary();
 
         PreferencesStore::open(folder.path())
             .unwrap()

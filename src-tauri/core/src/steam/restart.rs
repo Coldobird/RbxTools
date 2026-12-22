@@ -1,13 +1,8 @@
 //! Restarting Steam, gracefully or by force, and waiting until its window is ready.
 
-use super::{
-    executable::SteamExecutable,
-    launcher::{ExplorerLauncher, Launcher},
-    processes::SteamProcesses,
-    ui::SteamUi,
-};
+use super::{executable::SteamExecutable, processes::SteamProcesses, ui::SteamUi};
 use crate::{poll::wait_for, Error};
-use std::{thread, time::Duration};
+use std::{path::Path, thread, time::Duration};
 
 /// A Steam that just started can take over 8 seconds to act on a shutdown.
 const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
@@ -15,20 +10,15 @@ const APPEAR_DEADLINE: Duration = Duration::from_secs(20);
 const STABLE_FOR: Duration = Duration::from_secs(2);
 
 /// Closes Steam (gracefully, or by force) and starts it again.
-pub struct SteamRestarter<L: Launcher = ExplorerLauncher> {
+pub struct SteamRestarter<L> {
     steam: SteamExecutable,
-    launcher: L,
+    launch: L,
 }
 
-impl SteamRestarter {
-    pub fn new(steam: SteamExecutable) -> Self {
-        Self::with_launcher(steam, ExplorerLauncher)
-    }
-}
-
-impl<L: Launcher> SteamRestarter<L> {
-    pub fn with_launcher(steam: SteamExecutable, launcher: L) -> Self {
-        Self { steam, launcher }
+impl<L: Fn(&Path, &[&str]) -> Result<(), Error>> SteamRestarter<L> {
+    /// `launch` starts Steam's executable with command-line arguments.
+    pub fn new(steam: SteamExecutable, launch: L) -> Self {
+        Self { steam, launch }
     }
 
     /// Restarts Steam, or starts it when closed, and waits for its UI.
@@ -44,15 +34,14 @@ impl<L: Launcher> SteamRestarter<L> {
         // A helper can survive graceful shutdown; exclude its old frame, not its PID.
         let previous_windows = ui.main_windows(false)?;
         // Fast offline/online controls need Steam's loopback client API.
-        self.launcher
-            .launch(self.steam.path(), &["-cef-enable-debugging"])?;
+        (self.launch)(self.steam.path(), &["-cef-enable-debugging"])?;
         Self::wait_for_start(&processes)?;
         on_loading_ui();
         ui.wait_until_ready(&previous_windows)
     }
 
     fn shut_down(&self, processes: &SteamProcesses) -> Result<(), Error> {
-        self.launcher.launch(self.steam.path(), &["-shutdown"])?;
+        (self.launch)(self.steam.path(), &["-shutdown"])?;
         let late = Error::steam_still_running();
         wait_for(SHUTDOWN_DEADLINE, Duration::from_millis(250), late, || {
             Ok(!processes.is_running()?)
@@ -89,7 +78,7 @@ mod tests {
     use std::{
         cell::{Cell, RefCell},
         env, fs,
-        path::{Path, PathBuf},
+        path::PathBuf,
         process::{Child, Command, Stdio},
     };
 
@@ -178,7 +167,7 @@ mod tests {
 
         let loading_ui_called = Cell::new(false);
         let started = Instant::now();
-        let result = SteamRestarter::with_launcher(steam.executable.clone(), shutdown_only)
+        let result = SteamRestarter::new(steam.executable.clone(), shutdown_only)
             .restart(false, || loading_ui_called.set(true));
         let elapsed = started.elapsed();
 
@@ -201,14 +190,11 @@ mod tests {
 
     #[test]
     fn restart_forwards_cef_debugging_on_final_launch() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("steam.exe");
-        fs::write(&path, b"test executable placeholder").unwrap();
-        let steam = SteamExecutable::new(&path).unwrap();
+        let (_folder, steam) = SteamExecutable::temporary();
 
         let launched: RefCell<Vec<(PathBuf, Vec<String>)>> = RefCell::new(Vec::new());
         let result =
-            SteamRestarter::with_launcher(steam.clone(), |path: &Path, arguments: &[&str]| {
+            SteamRestarter::new(steam.clone(), |path: &Path, arguments: &[&str]| {
                 launched.borrow_mut().push((
                     path.to_path_buf(),
                     arguments.iter().map(|a| a.to_string()).collect(),

@@ -45,22 +45,6 @@ impl OfflineSwitch {
         }
     }
 
-    /// A switch with explicit Steam boundaries, for a stand-in Steam client.
-    #[cfg(test)]
-    fn with_boundaries(
-        executable: &std::path::Path,
-        endpoint: String,
-        logged_on: Probe<Result<bool, Error>>,
-        running_app: Probe<Option<u32>>,
-    ) -> Self {
-        Self {
-            executable: executable.to_path_buf(),
-            endpoint,
-            logged_on,
-            running_app,
-        }
-    }
-
     /// Disconnects Steam from its servers and confirms it is offline.
     /// Uses Offline Mode when no game runs; otherwise simulates network loss,
     /// which keeps the game running. `go_online` undoes either.
@@ -214,10 +198,6 @@ mod tests {
             self
         }
 
-        fn executable(&self) -> PathBuf {
-            self.folder.path().join("steam.exe")
-        }
-
         fn login_settings(&self) -> PathBuf {
             self.folder.path().join("config").join("loginusers.vdf")
         }
@@ -228,12 +208,12 @@ mod tests {
 
         fn controls(&self, registry_app: Option<u32>) -> OfflineSwitch {
             let state = self.state.clone();
-            OfflineSwitch::with_boundaries(
-                &self.executable(),
-                self.endpoint.clone(),
-                Box::new(move || Ok(state.lock().unwrap().logged_on)),
-                Box::new(move || registry_app),
-            )
+            OfflineSwitch {
+                executable: self.folder.path().join("steam.exe"),
+                endpoint: self.endpoint.clone(),
+                logged_on: Box::new(move || Ok(state.lock().unwrap().logged_on)),
+                running_app: Box::new(move || registry_app),
+            }
         }
 
         fn is_logged_on(&self) -> bool {
@@ -247,6 +227,16 @@ mod tests {
                 .commands
                 .iter()
                 .any(|c| c == command)
+        }
+    }
+
+    /// A switch for a logged-on Steam whose controls should be at `endpoint`.
+    fn logged_on_at(endpoint: String) -> OfflineSwitch {
+        OfflineSwitch {
+            executable: r"C:\Steam\steam.exe".into(),
+            endpoint,
+            logged_on: Box::new(|| Ok(true)),
+            running_app: Box::new(|| Some(0)),
         }
     }
 
@@ -406,12 +396,7 @@ mod tests {
         let unused = TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = unused.local_addr().unwrap().to_string();
         drop(unused);
-        let controls = OfflineSwitch::with_boundaries(
-            Path::new(r"C:\Steam\steam.exe"),
-            endpoint,
-            Box::new(|| Ok(true)),
-            Box::new(|| Some(0)),
-        );
+        let controls = logged_on_at(endpoint);
         assert_eq!(controls.go_offline().unwrap_err().message(), UNAVAILABLE);
     }
 
@@ -430,12 +415,7 @@ mod tests {
                 );
             }
         });
-        let controls = OfflineSwitch::with_boundaries(
-            Path::new(r"C:\Steam\steam.exe"),
-            endpoint.clone(),
-            Box::new(|| Ok(true)),
-            Box::new(|| Some(0)),
-        );
+        let controls = logged_on_at(endpoint.clone());
         let error = controls.go_offline().unwrap_err();
         assert!(error.message().contains("Another app is using"), "{error}");
         assert!(error.message().contains(&endpoint), "{error}");

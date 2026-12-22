@@ -37,17 +37,12 @@ const ORPHAN_GRACE: Duration = Duration::from_secs(3);
 
 /// Checks whether Steam's user is logged on, one helper process at a time.
 /// Share one checker across everything that asks, so checks never overlap.
+#[derive(Default)]
 pub struct LoginChecker {
     query: BusyFlag,
 }
 
 impl LoginChecker {
-    pub fn new() -> Self {
-        Self {
-            query: BusyFlag::new(),
-        }
-    }
-
     /// Whether Steam's user is logged on to Steam's servers. Refused with a
     /// busy error while another check runs.
     pub fn is_online(&self, steam: &SteamExecutable) -> Result<bool, Error> {
@@ -59,12 +54,6 @@ impl LoginChecker {
             .try_acquire()
             .ok_or_else(|| Error::busy("Steam connection check is still pending."))?;
         LoginHelper::start(steam.path())?.answer(HELPER_DEADLINE)
-    }
-}
-
-impl Default for LoginChecker {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -329,13 +318,10 @@ mod tests {
 
     #[test]
     fn a_missing_steam_is_reported_without_starting_a_helper() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("steam.exe");
-        std::fs::write(&path, b"").unwrap();
-        let steam = SteamExecutable::new(&path).unwrap();
-        std::fs::remove_file(&path).unwrap();
+        let (_folder, steam) = SteamExecutable::temporary();
+        std::fs::remove_file(steam.path()).unwrap();
         assert_eq!(
-            LoginChecker::new().is_online(&steam).unwrap_err().message(),
+            LoginChecker::default().is_online(&steam).unwrap_err().message(),
             "Steam executable unavailable."
         );
     }

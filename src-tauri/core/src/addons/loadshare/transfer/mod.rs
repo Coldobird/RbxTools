@@ -12,10 +12,11 @@ use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DownloadPhase {
     /// Connecting and checking which parts are already saved.
+    #[default]
     Starting,
     Transferring,
     /// Paused by the user, until its links close; only the status says it.
@@ -25,6 +26,7 @@ pub enum DownloadPhase {
     Failed,
 }
 
+#[derive(Default)]
 pub struct Transfer {
     total: AtomicU64,
     done: AtomicU64,
@@ -35,17 +37,6 @@ pub struct Transfer {
 }
 
 impl Transfer {
-    pub fn new() -> Self {
-        Self {
-            total: AtomicU64::new(0),
-            done: AtomicU64::new(0),
-            files: AtomicU64::new(0),
-            paused: AtomicBool::new(false),
-            phase: Mutex::new(DownloadPhase::Starting),
-            error: Mutex::new(None),
-        }
-    }
-
     /// Sets the transfer's size and what the receiver already had.
     pub fn start(&self, total: u64, already_done: u64, files: u64) {
         self.total.store(total, Ordering::Relaxed);

@@ -1,7 +1,10 @@
 //! The Steam operations the app relies on, behind a trait so tests can stand in.
 
 use crate::{
-    steam::{LoginChecker, OfflineSwitch, SteamExecutable, SteamInstallation, SteamRestarter},
+    steam::{
+        launch_through_explorer, LoginChecker, OfflineSwitch, SteamExecutable, SteamInstallation,
+        SteamRestarter,
+    },
     Error,
 };
 use std::{path::Path, sync::Arc};
@@ -28,21 +31,14 @@ pub trait SteamControl: Send + Sync + 'static {
 }
 
 /// The Steam client on this computer.
+#[derive(Default)]
 pub struct LocalSteam {
     login: Arc<LoginChecker>,
 }
 
-impl Default for LocalSteam {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl LocalSteam {
     pub fn new() -> Self {
-        Self {
-            login: Arc::new(LoginChecker::new()),
-        }
+        Self::default()
     }
 
     fn offline_switch(&self, steam: &SteamExecutable) -> OfflineSwitch {
@@ -81,6 +77,6 @@ impl SteamControl for LocalSteam {
         force: bool,
         on_loading_ui: &mut dyn FnMut(),
     ) -> Result<(), Error> {
-        SteamRestarter::new(steam).restart(force, on_loading_ui)
+        SteamRestarter::new(steam, launch_through_explorer).restart(force, on_loading_ui)
     }
 }

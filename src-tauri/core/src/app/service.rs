@@ -47,9 +47,9 @@ impl<S: SteamControl> AppService<S> {
             steam,
             preferences,
             network_paused: Mutex::new(false),
-            status_check: BusyFlag::new(),
-            restart: BusyFlag::new(),
-            update: BusyFlag::new(),
+            status_check: BusyFlag::default(),
+            restart: BusyFlag::default(),
+            update: BusyFlag::default(),
         }
     }
 
@@ -258,11 +258,9 @@ mod tests {
 
     impl Fixture {
         fn new(running: bool) -> Self {
-            let folder = tempfile::tempdir().unwrap();
-            let path = folder.path().join("steam.exe");
-            std::fs::write(&path, b"").unwrap();
+            let (folder, executable) = SteamExecutable::temporary();
             let steam = Arc::new(FakeSteam {
-                executable: SteamExecutable::new(&path).unwrap(),
+                executable,
                 running,
                 calls: Mutex::new(Vec::new()),
                 during_restart: Mutex::new(None),
