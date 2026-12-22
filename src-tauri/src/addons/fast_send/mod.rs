@@ -375,7 +375,7 @@ impl State {
             let _ = self.remember(&group);
         }
         let current = self.group.as_ref().map(|g| g.id.clone());
-        let groups = self.settings.get().groups.iter().map(|g| GroupEntry { id: g.id.clone(), name: g.name.clone() }).collect();
+        let groups = self.settings.get().groups.iter().map(|g| GroupEntry { id: g.id.clone(), name: shown_name(g.name.clone()) }).collect();
         let group = self.group.clone().map(|g| self.describe_group(&g));
         let downloads: Vec<_> = self.downloads.iter().filter(|d| Some(&d.group) == current.as_ref()).cloned().collect();
         let downloads = downloads.iter().rev().map(|d| self.describe_download(d)).collect();
@@ -386,6 +386,13 @@ impl State {
             group,
             downloads,
         }
+    }
+
+    /// The saved name of `group`, else the one it goes by. Empty until a member
+    /// tells it, which can be just after the group connected.
+    fn group_name(&self, group: &Group) -> String {
+        let saved = self.settings.get().group(&group.id).map(|s| s.name.clone());
+        saved.filter(|name| !name.is_empty()).unwrap_or_else(|| group.name())
     }
 
     /// Saves `group` with where its members were reached and who they are,
@@ -400,7 +407,7 @@ impl State {
         }
         let entry = SavedGroup {
             id: group.id.clone(),
-            name: saved.map_or_else(|| group.name(), |s| s.name.clone()),
+            name: self.group_name(group),
             code: group.code(),
             addresses: group.addresses(),
             members,
@@ -419,12 +426,7 @@ impl State {
         let items = if connected { group.items() } else { Vec::new() };
         GroupStatus {
             id: group.id.clone(),
-            name: match self.settings.get().group(&group.id) {
-                Some(saved) => saved.name.clone(),
-                // A group joined for the first time is named by the welcome.
-                None if group.name().is_empty() => "New group".into(),
-                None => group.name(),
-            },
+            name: shown_name(self.group_name(group)),
             code: group.code(),
             phase,
             uploads: group.shares.uploads(),
@@ -484,6 +486,14 @@ impl State {
     }
 }
 
+fn shown_name(name: String) -> String {
+    if name.is_empty() {
+        "New group".into()
+    } else {
+        name
+    }
+}
+
 fn member_name(members: &[MemberInfo], id: u32) -> String {
     members.iter().find(|m| m.id == id).map_or_else(|| "Someone".into(), |m| m.name.clone())
 }
@@ -538,6 +548,7 @@ fn default_save_folder() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::poll::poll_until;
     use std::fs;
     use std::net::{Ipv6Addr, TcpListener};
     use std::path::Path;
@@ -720,8 +731,31 @@ mod tests {
         let bea = open_with("", "Bea", vec![stale], board);
         wait_until("Bea to join", || bea.phase() != GroupPhase::Connecting);
         assert_eq!(bea.phase(), GroupPhase::Connected, "{:?}", bea.error());
-        assert_eq!(bea.name(), "Night Shift");
+        // Mina may reach Bea first, which connects Bea just before the name arrives.
+        wait_until("the name", || bea.name() == "Night Shift");
         wait_until("both to meet", || mina.members().len() == 2);
+    }
+
+    #[test]
+    fn a_joiner_reached_first_still_learns_the_groups_name() {
+        // The code leads somewhere that never answers, so Bea reaches nobody herself.
+        let (_silent, nowhere) = loopback();
+        let bea = open("", "Bea", vec![nowhere]);
+        let _mina = open("Night Shift", "Mina", vec![code_of(&bea)]);
+        wait_until("Mina to reach Bea", || bea.phase() == GroupPhase::Connected);
+        assert!(poll_until(Duration::from_secs(3), Duration::from_millis(20), || bea.name() == "Night Shift"), "the name never arrived");
+    }
+
+    #[test]
+    fn a_group_saved_before_its_name_arrived_gets_it_later() {
+        let service = FastSendService::new(None);
+        let mut state = service.state.lock().unwrap();
+        let group = open("Night Shift", "Mina", Vec::new());
+        let unnamed = SavedGroup { id: group.id.clone(), name: String::new(), code: group.code(), addresses: Vec::new(), members: Vec::new() };
+        state.settings.update(|s| s.remember(unnamed)).unwrap();
+        assert_eq!(state.describe().groups[0].name, "New group");
+        state.group = Some(group);
+        assert_eq!(state.describe().groups[0].name, "Night Shift");
     }
 
     #[test]

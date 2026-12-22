@@ -317,12 +317,7 @@ impl Group {
         if id == self.me {
             return Err(io::Error::other("That's your own code. Paste a code from someone else in the group."));
         }
-        {
-            let mut mine = self.name.lock().unwrap();
-            if mine.is_empty() {
-                *mine = clip_name(&group);
-            }
-        }
+        self.learn_name(&group);
         self.attach(link, id, key, &name, SocketAddrV6::new(*address.ip(), port, 0, 0));
         Ok(())
     }
@@ -333,17 +328,35 @@ impl Group {
         Mesh::Welcome { group: self.name(), id: self.me, key: key.clone(), name: name.clone(), port: self.address().port() }
     }
 
+    /// Takes the group's name from a member while joining, and passes it on.
+    fn learn_name(&self, name: &str) {
+        {
+            let mut mine = self.name.lock().unwrap();
+            if !mine.is_empty() || name.is_empty() {
+                return;
+            }
+            *mine = clip_name(name);
+        }
+        send_all(&mut self.links.lock().unwrap(), &self.welcome_message());
+    }
+
     /// Follows member `id` over `link` until the link ends.
     fn attach(self: &Arc<Self>, link: SecureLink, id: u32, key: String, name: &str, address: SocketAddrV6) {
         let Ok(peer) = link.stream().peer_addr() else { return };
         self.track(link.stream());
-        let (writer, mut reader) = link.split();
+        let (mut writer, mut reader) = link.split();
         if writer.set_write_timeout(Some(WRITE_TIMEOUT)).is_err() || reader.set_read_timeout(Some(SILENCE_LIMIT)).is_err() {
             self.untrack(peer);
             return;
         }
         let number = self.next_link.fetch_add(1, Ordering::Relaxed);
-        self.links.lock().unwrap().push((number, writer));
+        {
+            // A joiner this computer reached first only learns the group's name here.
+            // Sent holding the links, so a name learned meanwhile isn't missed.
+            let mut links = self.links.lock().unwrap();
+            let _ = writer.send_json(&self.welcome_message());
+            links.push((number, writer));
+        }
         self.peers
             .lock()
             .unwrap()
@@ -363,7 +376,8 @@ impl Group {
         loop {
             match reader.recv_json::<Mesh>() {
                 Ok(Mesh::State { sequence, items, members }) => self.follow(id, sequence, items, &members),
-                Ok(Mesh::Ping | Mesh::Welcome { .. }) => {}
+                Ok(Mesh::Welcome { group, .. }) => self.learn_name(&group),
+                Ok(Mesh::Ping) => {}
                 Ok(Mesh::Bye) | Err(_) => break,
             }
         }
