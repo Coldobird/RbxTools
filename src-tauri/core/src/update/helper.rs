@@ -19,10 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::WAIT_OBJECT_0,
-    System::Threading::{
-        OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-    },
+    System::Threading::{PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE},
     UI::WindowsAndMessaging::MessageBoxW,
 };
 
@@ -31,7 +28,7 @@ pub const HELPER_FLAG: &str = "--rbx-apply-update";
 /// Starts the new version, which then confirms it started.
 pub const STARTED_FLAG: &str = "--rbx-updated";
 
-const APP_EXIT_DEADLINE_MS: u32 = 60_000;
+const APP_EXIT_DEADLINE: Duration = Duration::from_secs(60);
 const NEW_VERSION_START_DEADLINE: Duration = Duration::from_secs(30);
 const RENAME_RETRY_DEADLINE: Duration = Duration::from_secs(5);
 
@@ -105,14 +102,10 @@ impl UpdateHelper {
         if self.plan.parent_pid == std::process::id() {
             return Err("The update helper cannot replace itself.".into());
         }
-        // SAFETY: a plain open of another process; `OwnedHandle` closes it.
-        let app = OwnedHandle::new(unsafe {
-            OpenProcess(
-                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
-                0,
-                self.plan.parent_pid,
-            )
-        })
+        let app = OwnedHandle::process(
+            self.plan.parent_pid,
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+        )
         .ok_or("Could not open the application process for updating.")?;
         let path = app
             .image_path()
@@ -121,8 +114,7 @@ impl UpdateHelper {
             return Err("The update target does not match the running application.".into());
         }
         self.staging.mark(Marker::Ready)?;
-        // SAFETY: waiting on an open process handle.
-        if unsafe { WaitForSingleObject(app.raw(), APP_EXIT_DEADLINE_MS) } != WAIT_OBJECT_0 {
+        if !app.wait(APP_EXIT_DEADLINE) {
             return Err("RBX Tools did not close in time to apply its update.".into());
         }
         self.staging.mark(Marker::Exited)

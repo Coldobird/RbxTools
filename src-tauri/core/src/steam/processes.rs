@@ -16,12 +16,13 @@ use windows_sys::Win32::System::{
         TH32CS_SNAPPROCESS,
     },
     Threading::{
-        OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION,
-        PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+        TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        PROCESS_TERMINATE,
     },
 };
 
 const FORCE_CLOSE_DEADLINE: Duration = Duration::from_secs(10);
+const TERMINATE_DEADLINE: Duration = Duration::from_secs(5);
 
 /// The processes of one Steam installation: `steam.exe` itself, and the
 /// client processes that include its `steamwebhelper.exe` children.
@@ -48,8 +49,8 @@ impl<'a> SteamProcesses<'a> {
     /// Process IDs of this installation's `steam.exe`.
     pub fn main(&self) -> Result<Vec<u32>, Error> {
         self.matching(|path| {
-            WindowsPath::new(path).is_named("steam.exe")
-                && WindowsPath::new(path).same_as(self.executable)
+            let path = WindowsPath::new(path);
+            path.is_named("steam.exe") && path.same_as(self.executable)
         })
     }
 
@@ -75,39 +76,32 @@ impl<'a> SteamProcesses<'a> {
     }
 
     fn terminate(&self, pid: u32) -> Result<(), Error> {
-        // SAFETY: plain Win32 calls on a handle that `OwnedHandle` closes.
-        unsafe {
-            let Some(process) = OwnedHandle::new(OpenProcess(
-                PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
-                0,
-                pid,
-            )) else {
-                let error = last_error("Could not close Steam");
-                // The process may simply have exited in the meantime.
-                return if self.client()?.contains(&pid) {
-                    Err(error.into())
-                } else {
-                    Ok(())
-                };
+        let access = PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
+        let Some(process) = OwnedHandle::process(pid, access) else {
+            let error = last_error("Could not close Steam");
+            // The process may simply have exited in the meantime.
+            return if self.client()?.contains(&pid) {
+                Err(error.into())
+            } else {
+                Ok(())
             };
-            // The PID may have been reused since the snapshot.
-            if !process.image_path().is_some_and(|path| self.owns(&path)) {
-                return Ok(());
-            }
-            if TerminateProcess(process.raw(), 0) == 0 {
-                let error = last_error("Could not force-close Steam");
-                // Windows can return ACCESS_DENIED once termination has begun,
-                // before the handle becomes signaled.
-                return if WaitForSingleObject(process.raw(), 5000) == 0 {
-                    Ok(())
-                } else {
-                    Err(format!("{error} (PID {pid})").into())
-                };
-            }
-            if WaitForSingleObject(process.raw(), 5000) != 0 {
-                return Err("Steam did not finish closing. Try again.".into());
-            }
+        };
+        // The PID may have been reused since the snapshot.
+        if !process.image_path().is_some_and(|path| self.owns(&path)) {
+            return Ok(());
+        }
+        // SAFETY: the handle is open.
+        let error = if unsafe { TerminateProcess(process.raw(), 0) } == 0 {
+            format!("{} (PID {pid})", last_error("Could not force-close Steam"))
+        } else {
+            "Steam did not finish closing. Try again.".into()
+        };
+        // Also after a failure: Windows can return ACCESS_DENIED once
+        // termination has begun, before the handle becomes signaled.
+        if process.wait(TERMINATE_DEADLINE) {
             Ok(())
+        } else {
+            Err(error.into())
         }
     }
 
@@ -143,11 +137,8 @@ fn visit_client_processes(mut visit: impl FnMut(u32, &Path)) -> Result<(), Error
         let mut more = Process32FirstW(snapshot.raw(), &mut entry);
         while more != 0 {
             if is_client_process_name(&entry.szExeFile) {
-                let process = OwnedHandle::new(OpenProcess(
-                    PROCESS_QUERY_LIMITED_INFORMATION,
-                    0,
-                    entry.th32ProcessID,
-                ));
+                let process =
+                    OwnedHandle::process(entry.th32ProcessID, PROCESS_QUERY_LIMITED_INFORMATION);
                 if let Some(path) = process.and_then(|process| process.image_path()) {
                     visit(entry.th32ProcessID, &path);
                 }

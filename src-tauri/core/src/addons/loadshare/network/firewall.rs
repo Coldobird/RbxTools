@@ -43,9 +43,7 @@ fn rule_exists(rule: &str) -> bool {
 
 #[cfg(windows)]
 fn add_rule(rule: &str, exe: &Path) {
-    use crate::win32::wide;
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::WaitForSingleObject;
+    use crate::win32::{wide, OwnedHandle};
     use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
@@ -64,12 +62,9 @@ fn add_rule(rule: &str, exe: &Path) {
     info.lpParameters = parameters.as_ptr();
     info.nShow = SW_HIDE;
     // SAFETY: every string outlives the call; `info` is fully initialized.
-    if unsafe { ShellExecuteExW(&mut info) } == 0 || info.hProcess.is_null() {
-        return; // Declined at the UAC prompt.
-    }
-    // SAFETY: the process handle was returned open and is closed once here.
-    unsafe {
-        WaitForSingleObject(info.hProcess, 60_000);
-        CloseHandle(info.hProcess);
+    unsafe { ShellExecuteExW(&mut info) };
+    // Without a process, the UAC prompt was declined.
+    if let Some(netsh) = OwnedHandle::new(info.hProcess) {
+        netsh.wait(std::time::Duration::from_secs(60));
     }
 }

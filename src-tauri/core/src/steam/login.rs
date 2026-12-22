@@ -26,14 +26,14 @@ use windows_sys::Win32::{
             GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
             LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
         },
-        Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
+        Threading::PROCESS_SYNCHRONIZE,
     },
 };
 
 const HELPER_FLAG: &str = "--rbx-status-helper";
 const HELPER_DEADLINE: Duration = Duration::from_secs(2);
 /// A helper outlives its parent by at most this long.
-const ORPHAN_GRACE_MS: u32 = 3_000;
+const ORPHAN_GRACE: Duration = Duration::from_secs(3);
 
 /// Checks whether Steam's user is logged on, one helper process at a time.
 /// Share one checker across everything that asks, so checks never overlap.
@@ -104,11 +104,8 @@ impl LoginHelper {
     /// Reaps a stalled helper if its parent crashes or exits before cleaning up.
     fn exit_with_parent(parent: u32) {
         thread::spawn(move || {
-            // SAFETY: a plain wait on a handle that `OwnedHandle` closes.
-            if let Some(handle) =
-                OwnedHandle::new(unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, parent) })
-            {
-                unsafe { WaitForSingleObject(handle.raw(), ORPHAN_GRACE_MS) };
+            if let Some(parent) = OwnedHandle::process(parent, PROCESS_SYNCHRONIZE) {
+                parent.wait(ORPHAN_GRACE);
             }
             std::process::exit(3);
         });
@@ -319,8 +316,7 @@ mod tests {
         let error = helper.answer(Duration::from_millis(30)).unwrap_err();
         assert!(error.message().contains("timed out"), "{error}");
         assert!(started.elapsed() < Duration::from_secs(2));
-        // SAFETY: waiting on the duplicated handle.
-        assert_eq!(unsafe { WaitForSingleObject(watched.raw(), 1000) }, 0);
+        assert!(watched.wait(Duration::from_secs(1)));
     }
 
     #[test]

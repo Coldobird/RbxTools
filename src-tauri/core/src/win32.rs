@@ -9,12 +9,16 @@ use std::{
     path::PathBuf,
     process::Command,
     ptr,
+    time::Duration,
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
+    Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0},
     System::{
         Registry::{RegGetValueW, HKEY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ},
-        Threading::{QueryFullProcessImageNameW, CREATE_NO_WINDOW},
+        Threading::{
+            OpenProcess, QueryFullProcessImageNameW, WaitForSingleObject, CREATE_NO_WINDOW,
+            PROCESS_ACCESS_RIGHTS,
+        },
     },
 };
 
@@ -40,6 +44,19 @@ impl OwnedHandle {
     /// Takes ownership of `raw`, or returns `None` for a null or invalid handle.
     pub fn new(raw: HANDLE) -> Option<Self> {
         (!raw.is_null() && raw != INVALID_HANDLE_VALUE).then_some(Self(raw))
+    }
+
+    /// Opens process `pid`. After `None`, [`last_error`] still tells why.
+    pub fn process(pid: u32, access: PROCESS_ACCESS_RIGHTS) -> Option<Self> {
+        // SAFETY: a plain open; the handle is closed on drop.
+        Self::new(unsafe { OpenProcess(access, 0, pid) })
+    }
+
+    /// Waits until the handle is signaled, as a process is once it ended.
+    /// Returns whether that happened within `timeout`.
+    pub fn wait(&self, timeout: Duration) -> bool {
+        // SAFETY: the handle is open.
+        unsafe { WaitForSingleObject(self.0, timeout.as_millis() as u32) == WAIT_OBJECT_0 }
     }
 
     pub fn raw(&self) -> HANDLE {
