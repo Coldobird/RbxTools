@@ -35,7 +35,6 @@ fn is_global(ip: &Ipv6Addr) -> bool {
 }
 
 /// A lasting (not temporary) global address sharing `ip`'s /64 network.
-#[cfg(windows)]
 fn lasting_twin(ip: Ipv6Addr) -> Option<Ipv6Addr> {
     use windows_sys::Win32::NetworkManagement::IpHelper::{
         GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
@@ -90,11 +89,6 @@ fn lasting_twin(ip: Ipv6Addr) -> Option<Ipv6Addr> {
             adapter = (*adapter).Next;
         }
     }
-    None
-}
-
-#[cfg(not(windows))]
-fn lasting_twin(_ip: Ipv6Addr) -> Option<Ipv6Addr> {
     None
 }
 

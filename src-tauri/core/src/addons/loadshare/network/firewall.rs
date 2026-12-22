@@ -2,15 +2,16 @@
 //! needs administrator rights, so Windows shows its UAC prompt, at most once
 //! per run until it's allowed.
 
+use crate::addons::loadshare::code::hex;
+use sha2::{Digest, Sha256};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Makes sure Windows Firewall lets other computers connect to this app.
 /// The UAC prompt can stay open a while, so call it before taking any lock.
 /// It's best effort: if declined, members may still get through, and a
 /// failed connection says what to change.
-#[cfg(windows)]
 pub fn allow_inbound() {
-    use std::sync::atomic::{AtomicBool, Ordering};
     static TRIED: AtomicBool = AtomicBool::new(false);
     if TRIED.swap(true, Ordering::Relaxed) {
         return;
@@ -22,17 +23,12 @@ pub fn allow_inbound() {
     }
 }
 
-#[cfg(not(windows))]
-pub fn allow_inbound() {}
-
 /// One rule per copy of the app, named after its path so the name stays ASCII.
 fn rule_name(exe: &Path) -> String {
-    use sha2::{Digest, Sha256};
     let digest = Sha256::digest(exe.to_string_lossy().to_lowercase().as_bytes());
-    format!("RBX Tools Fast Send {:02x}{:02x}{:02x}{:02x}", digest[0], digest[1], digest[2], digest[3])
+    format!("RBX Tools Fast Send {}", hex(&digest[..4]))
 }
 
-#[cfg(windows)]
 fn rule_exists(rule: &str) -> bool {
     let mut command = std::process::Command::new("netsh");
     command.args(["advfirewall", "firewall", "show", "rule", &format!("name={rule}")]);
@@ -41,7 +37,6 @@ fn rule_exists(rule: &str) -> bool {
         .is_ok_and(|output| output.status.success())
 }
 
-#[cfg(windows)]
 fn add_rule(rule: &str, exe: &Path) {
     use crate::win32::{wide, OwnedHandle};
     use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};

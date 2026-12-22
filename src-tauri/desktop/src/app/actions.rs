@@ -206,14 +206,14 @@ impl RbxApp {
         if action == Action::Restart {
             self.state.restart_phase = None;
         }
-        if *error.kind() == ErrorKind::SteamStillRunning {
+        if error.kind() == ErrorKind::SteamStillRunning {
             self.state.modal = Some(Modal::Force);
             return;
         }
         // Update errors appear in Settings or the update dialog instead of a toast.
         let shown_elsewhere = action == Action::CheckUpdate || (action == Action::InstallUpdate && self.state.modal.is_some());
         if !shown_elsewhere {
-            let offers_steam_restart = *error.kind() == ErrorKind::NeedsSteamRestart;
+            let offers_steam_restart = error.kind() == ErrorKind::NeedsSteamRestart;
             self.show_error(Some(ErrorNotice { message: error.message().into(), offers_steam_restart }), cx);
         }
     }

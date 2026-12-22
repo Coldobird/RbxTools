@@ -71,7 +71,7 @@ pub async fn read_status(cx: &AsyncApp) -> Result<SteamStatus, Error> {
             }
         };
         match result {
-            Err(error) if *error.kind() == ErrorKind::Busy && Instant::now() < deadline => {
+            Err(error) if error.kind() == ErrorKind::Busy && Instant::now() < deadline => {
                 cx.background_executor().timer(BUSY_RETRY_INTERVAL).await;
             }
             result => return result,

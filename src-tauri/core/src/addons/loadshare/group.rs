@@ -194,10 +194,10 @@ impl Group {
             .lock()
             .unwrap()
             .iter()
-            .map(|(id, p)| MemberInfo { id: *id, key: p.key.clone(), name: p.name.clone(), address: p.address })
+            .map(|(id, p)| MemberInfo { id: *id, key: p.key.clone(), name: p.name.clone() })
             .collect();
         others.sort_by_key(|m| m.name.to_lowercase());
-        let me = MemberInfo { id: self.me, key: self.identity.key.clone(), name: self.identity.name.clone(), address: self.address() };
+        let me = MemberInfo { id: self.me, key: self.identity.key.clone(), name: self.identity.name.clone() };
         let mut members = vec![me];
         for member in others {
             let name = unique_name(&members, &member.name);

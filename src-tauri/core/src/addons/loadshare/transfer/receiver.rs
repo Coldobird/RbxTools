@@ -7,6 +7,7 @@ use super::progress::ChunkProgress;
 use super::Transfer;
 use std::fs::{self, File, OpenOptions};
 use std::io;
+use std::os::windows::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -30,7 +31,7 @@ pub struct Incoming {
 impl Incoming {
     /// Prepares `folder` for `manifest` and returns the chunks still needed.
     pub fn open(transfer: Arc<Transfer>, manifest: &Manifest, folder: &Path, links: usize) -> io::Result<(Self, Vec<(u64, u64)>)> {
-        manifest.validate().map_err(|e| io::Error::other(e.message().to_string()))?;
+        manifest.validate().map_err(io::Error::other)?;
         let chunks = manifest.chunks();
         let state_folder = folder.join(STATE_FOLDER);
         fs::create_dir_all(&state_folder)?;
@@ -146,18 +147,11 @@ fn open_files(manifest: &Manifest, folder: &Path, resuming: bool) -> io::Result<
         .collect()
 }
 
-#[cfg(windows)]
 fn write_all_at(file: &File, mut buffer: &[u8], mut offset: u64) -> io::Result<()> {
-    use std::os::windows::fs::FileExt;
     while !buffer.is_empty() {
         let written = file.seek_write(buffer, offset)?;
         buffer = &buffer[written..];
         offset += written as u64;
     }
     Ok(())
-}
-
-#[cfg(not(windows))]
-fn write_all_at(file: &File, buffer: &[u8], offset: u64) -> io::Result<()> {
-    std::os::unix::fs::FileExt::write_all_at(file, buffer, offset)
 }

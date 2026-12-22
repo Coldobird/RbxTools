@@ -59,18 +59,15 @@ pub fn clip_name(name: &str) -> String {
     tidy_name(name).chars().take(NAME_LIMIT).collect()
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemberInfo {
     /// Who it is this session.
     pub id: u32,
     /// Who it is on every visit.
     pub key: String,
     pub name: String,
-    /// Where it accepts downloads.
-    pub address: SocketAddrV6,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct ItemInfo {
     pub id: String,
     /// The sharing member; whoever receives the item fills it in.

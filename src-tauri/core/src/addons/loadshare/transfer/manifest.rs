@@ -1,6 +1,7 @@
 //! The list of files in a transfer, and how they split into fixed-size chunks
 //! that travel independently over the parallel connections.
 
+use crate::addons::loadshare::code::hex;
 use crate::Error;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -64,7 +65,7 @@ impl Manifest {
     /// A short name for this exact set of files, for resuming.
     pub fn fingerprint(&self) -> String {
         let digest = Sha256::digest(serde_json::to_vec(self).unwrap_or_default());
-        digest[..12].iter().map(|b| format!("{b:02x}")).collect()
+        hex(&digest[..12])
     }
 
     pub fn chunks(&self) -> ChunkMap {

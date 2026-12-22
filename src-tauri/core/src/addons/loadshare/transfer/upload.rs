@@ -9,6 +9,7 @@ use crate::poll::poll_until;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io;
+use std::os::windows::fs::FileExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -193,9 +194,7 @@ impl ChunkQueue {
     }
 }
 
-#[cfg(windows)]
 fn read_exact_at(file: &File, mut buffer: &mut [u8], mut offset: u64) -> io::Result<()> {
-    use std::os::windows::fs::FileExt;
     while !buffer.is_empty() {
         match file.seek_read(buffer, offset)? {
             0 => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "A shared file got shorter while sending it.")),
@@ -206,9 +205,4 @@ fn read_exact_at(file: &File, mut buffer: &mut [u8], mut offset: u64) -> io::Res
         }
     }
     Ok(())
-}
-
-#[cfg(not(windows))]
-fn read_exact_at(file: &File, buffer: &mut [u8], offset: u64) -> io::Result<()> {
-    std::os::unix::fs::FileExt::read_exact_at(file, buffer, offset)
 }

@@ -432,6 +432,5 @@ fn computer_name() -> String {
 
 /// `Downloads\LoadShare` in the user's folder.
 fn default_save_folder() -> PathBuf {
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).unwrap_or_default();
-    home.join("Downloads").join("LoadShare")
+    PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join("Downloads").join("LoadShare")
 }

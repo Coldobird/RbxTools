@@ -85,8 +85,8 @@ impl LoginHelper {
             SteamClientLibrary::connect(Path::new(steam)).map(|library| library.is_logged_on());
         let code = if result.is_ok() { 0 } else { 1 };
         let saved = serde_json::to_vec(&result)
-            .map_err(|e| e.to_string())
-            .and_then(|bytes| std::fs::write(output, bytes).map_err(|e| e.to_string()));
+            .map_err(std::io::Error::from)
+            .and_then(|bytes| std::fs::write(output, bytes));
         Some(if saved.is_ok() { code } else { 2 })
     }
 
@@ -102,8 +102,8 @@ impl LoginHelper {
 
     /// In the app: starts a helper copy of this executable for `steam`.
     fn start(steam: &Path) -> Result<Self, Error> {
-        let output = NamedTempFile::new().map_err(|e| e.to_string())?;
-        let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+        let output = NamedTempFile::new()?;
+        let mut command = Command::new(std::env::current_exe()?);
         command
             .arg(HELPER_FLAG)
             .arg(steam)
@@ -126,7 +126,7 @@ impl LoginHelper {
     /// Waits for the helper's answer; a stalled helper is killed at the deadline.
     fn answer(mut self, timeout: Duration) -> Result<bool, Error> {
         self.wait(timeout)?;
-        let bytes = std::fs::read(self.output.path()).map_err(|e| e.to_string())?;
+        let bytes = std::fs::read(self.output.path())?;
         let answer: Result<bool, String> = serde_json::from_slice(&bytes)
             .map_err(|_| "Steam connection helper returned an invalid result.")?;
         Ok(answer?)
