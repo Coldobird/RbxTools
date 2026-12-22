@@ -20,26 +20,21 @@ pub async fn save_screenshot(window: gpui::WindowHandle<RbxApp>, path: std::path
     });
     cx.background_executor().timer(Duration::from_millis(500)).await;
     for key in keys {
-        // `click:x,y` presses and releases the left button there.
-        if let Some((x, y)) = key.strip_prefix("click:").and_then(|at| at.split_once(',')) {
+        // `hover:x,y` rests the pointer there; `click:x,y` also presses and releases the left button.
+        let at = key.split_once(':').and_then(|(kind, at)| Some((kind, at.split_once(',')?)));
+        if let Some((kind @ ("hover" | "click"), (x, y))) = at {
             let position = gpui::point(px(x.parse().unwrap_or(0.)), px(y.parse().unwrap_or(0.)));
             let modifiers = gpui::Modifiers::default();
-            let events = [
-                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position, pressed_button: None, modifiers }),
-                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { button: gpui::MouseButton::Left, position, modifiers, click_count: 1, first_mouse: false }),
-                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button: gpui::MouseButton::Left, position, modifiers, click_count: 1 }),
-            ];
+            let mut events = vec![gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position, pressed_button: None, modifiers })];
+            if kind == "click" {
+                let button = gpui::MouseButton::Left;
+                events.push(gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { button, position, modifiers, click_count: 1, first_mouse: false }));
+                events.push(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button, position, modifiers, click_count: 1 }));
+            }
             for event in events {
                 let _ = cx.update_window(window.into(), |_, window, cx| window.dispatch_event(event, cx));
                 cx.background_executor().timer(Duration::from_millis(30)).await;
             }
-            continue;
-        }
-        // `hover:x,y` rests the pointer there.
-        if let Some((x, y)) = key.strip_prefix("hover:").and_then(|at| at.split_once(',')) {
-            let position = gpui::point(px(x.parse().unwrap_or(0.)), px(y.parse().unwrap_or(0.)));
-            let event = gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position, pressed_button: None, modifiers: gpui::Modifiers::default() });
-            let _ = cx.update_window(window.into(), |_, window, cx| window.dispatch_event(event, cx));
             continue;
         }
         let source: &'static str = Box::leak(key.into_boxed_str());
