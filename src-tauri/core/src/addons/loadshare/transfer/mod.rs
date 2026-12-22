@@ -119,7 +119,8 @@ impl Transfer {
     }
 }
 
-fn describe(error: &io::Error) -> String {
+/// `error` in words for the user.
+pub fn describe(error: &io::Error) -> String {
     use io::ErrorKind::*;
     match error.kind() {
         ConnectionReset | ConnectionAborted | UnexpectedEof | BrokenPipe | NotConnected => {
