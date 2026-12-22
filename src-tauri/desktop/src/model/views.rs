@@ -250,10 +250,10 @@ impl AppState {
 mod tests {
     use super::StatusIcon;
     use crate::model::{
-        fixtures::{steam_status, SteamState},
         running::{Action, RunningActions},
         state::{AppState, ErrorNotice, Notice, RestartPhase},
         status::SteamStatus,
+        testview::fixtures::{steam_status, SteamState},
     };
 
     fn live() -> AppState {

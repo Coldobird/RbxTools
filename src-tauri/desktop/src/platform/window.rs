@@ -1,0 +1,18 @@
+//! The Win32 window behind the GPUI one.
+
+use gpui::Window;
+
+/// The window's Win32 handle, for its file dialog and minimized check.
+pub fn window_handle(window: &Window) -> isize {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) {
+        Ok(RawWindowHandle::Win32(handle)) => handle.hwnd.get(),
+        _ => 0,
+    }
+}
+
+/// The window is minimized: the web UI's hidden page, which stops polling.
+pub fn is_minimized(hwnd: isize) -> bool {
+    // SAFETY: IsIconic only reads the window's state; an invalid handle reads as not minimized.
+    hwnd != 0 && unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(hwnd as _) != 0 }
+}

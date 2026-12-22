@@ -4,7 +4,7 @@
 //! and is recorded in render order within its region. Tab walks the regions in
 //! the web page's DOM order; an open dialog keeps Tab inside it (`ModalFrame.tsx`).
 
-use crate::theme::color;
+use crate::design::theme::color;
 use gpui::{canvas, prelude::*, px, App, Bounds, Div, ElementId, FocusHandle, Global, Stateful, Window};
 use std::collections::HashMap;
 

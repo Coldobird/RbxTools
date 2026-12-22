@@ -1,6 +1,6 @@
 //! Everything the interface shows, as one value.
 
-use super::{running::RunningActions, status::SteamStatus};
+use super::{running::RunningActions, status::SteamStatus, testview::fixtures};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -68,13 +68,13 @@ impl AppState {
         Self {
             test_view,
             page: Page::Library,
-            status: if test_view { super::fixtures::steam_status(super::fixtures::SteamState::Online) } else { SteamStatus::not_detected() },
+            status: if test_view { fixtures::steam_status(fixtures::SteamState::Online) } else { SteamStatus::not_detected() },
             loading: !test_view,
             running: RunningActions::default(),
             error: None,
             notice: None,
             update: UpdateState {
-                available: test_view.then(|| super::fixtures::UPDATE_VERSION.to_owned()),
+                available: test_view.then(|| fixtures::UPDATE_VERSION.to_owned()),
                 ..UpdateState::default()
             },
             modal: None,
