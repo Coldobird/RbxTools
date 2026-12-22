@@ -20,7 +20,8 @@ pub enum Hello {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Mesh {
-    /// The answer to [`Hello::Member`]: the group's name and who answered.
+    /// The answer to [`Hello::Member`]: the group's name and who answered. Sent again
+    /// over every link, and when a joiner learns the name; older versions ignore those.
     Welcome { group: String, id: u32, key: String, name: String, port: u16 },
     /// What the sender shares and which members it's linked to, sent after
     /// every change. A higher `sequence` is newer.

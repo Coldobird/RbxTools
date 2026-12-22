@@ -282,7 +282,7 @@ impl State {
             let _ = self.remember(&group);
         }
         let current = self.group.as_ref().map(|g| g.id.clone());
-        let groups = self.settings.get().groups.iter().map(|g| GroupEntry { id: g.id.clone(), name: g.name.clone() }).collect();
+        let groups = self.settings.get().groups.iter().map(|g| GroupEntry { id: g.id.clone(), name: shown_name(g.name.clone()) }).collect();
         let group = self.group.clone().map(|g| self.describe_group(&g));
         let downloads: Vec<_> = self.downloads.iter().filter(|d| Some(&d.group) == current.as_ref()).cloned().collect();
         let downloads = downloads.iter().rev().map(|d| self.describe_download(d)).collect();
@@ -293,6 +293,13 @@ impl State {
             group,
             downloads,
         }
+    }
+
+    /// The saved name of `group`, else the one it goes by. Empty until a member
+    /// tells it, which can be just after the group connected.
+    fn group_name(&self, group: &Group) -> String {
+        let saved = self.settings.get().group(&group.id).map(|s| s.name.clone());
+        saved.filter(|name| !name.is_empty()).unwrap_or_else(|| group.name())
     }
 
     /// Saves `group` with where its members were reached and who they are,
@@ -307,7 +314,7 @@ impl State {
         }
         let entry = SavedGroup {
             id: group.id.clone(),
-            name: saved.map_or_else(|| group.name(), |s| s.name.clone()),
+            name: self.group_name(group),
             code: group.code(),
             addresses: group.addresses(),
             members,
@@ -326,12 +333,7 @@ impl State {
         let items = if connected { group.items() } else { Vec::new() };
         GroupStatus {
             id: group.id.clone(),
-            name: match self.settings.get().group(&group.id) {
-                Some(saved) => saved.name.clone(),
-                // A group joined for the first time is named by the welcome.
-                None if group.name().is_empty() => "New group".into(),
-                None => group.name(),
-            },
+            name: shown_name(self.group_name(group)),
             code: group.code(),
             phase,
             uploads: group.shares.uploads(),
@@ -387,6 +389,14 @@ impl State {
         }
         let now = Instant::now();
         self.speeds.entry(key.to_string()).or_insert_with(|| Speed::new(now, done)).sample(now, done)
+    }
+}
+
+fn shown_name(name: String) -> String {
+    if name.is_empty() {
+        "New group".into()
+    } else {
+        name
     }
 }
 
