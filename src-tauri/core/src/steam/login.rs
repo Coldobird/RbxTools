@@ -7,7 +7,7 @@
 use super::executable::SteamExecutable;
 use crate::{
     busy_flag::BusyFlag,
-    poll::try_poll_until,
+    poll::wait_for,
     win32::{hide_console, wide, OwnedHandle},
     Error,
 };
@@ -148,7 +148,8 @@ impl LoginHelper {
 
     /// Waits for a clean exit (0: answered, 1: Steam unavailable).
     fn wait(&mut self, timeout: Duration) -> Result<(), Error> {
-        let exited = try_poll_until(timeout, Duration::from_millis(10), || {
+        let late = "Steam connection check timed out.";
+        wait_for(timeout, Duration::from_millis(10), late, || {
             match self.process.try_wait()? {
                 None => Ok(false),
                 Some(exit) if matches!(exit.code(), Some(0 | 1)) => Ok(true),
@@ -156,12 +157,7 @@ impl LoginHelper {
                     Err(format!("Steam connection helper exited unexpectedly ({exit}).").into())
                 }
             }
-        })?;
-        if exited {
-            Ok(())
-        } else {
-            Err("Steam connection check timed out.".into())
-        }
+        })
     }
 }
 

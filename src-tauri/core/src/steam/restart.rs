@@ -6,7 +6,7 @@ use super::{
     processes::SteamProcesses,
     ui::SteamUi,
 };
-use crate::{poll::try_poll_until, Error};
+use crate::{poll::wait_for, Error};
 use std::{thread, time::Duration};
 
 /// A Steam that just started can take over 8 seconds to act on a shutdown.
@@ -53,14 +53,10 @@ impl<L: Launcher> SteamRestarter<L> {
 
     fn shut_down(&self, processes: &SteamProcesses) -> Result<(), Error> {
         self.launcher.launch(self.steam.path(), &["-shutdown"])?;
-        let closed = try_poll_until(SHUTDOWN_DEADLINE, Duration::from_millis(250), || {
+        let late = Error::steam_still_running();
+        wait_for(SHUTDOWN_DEADLINE, Duration::from_millis(250), late, || {
             Ok(!processes.is_running()?)
-        })?;
-        if closed {
-            Ok(())
-        } else {
-            Err(Error::steam_still_running())
-        }
+        })
     }
 
     fn force_close(processes: &SteamProcesses) -> Result<(), Error> {
@@ -74,25 +70,21 @@ impl<L: Launcher> SteamRestarter<L> {
     /// Waits for a stable `steam.exe`: a bootstrap process can appear briefly
     /// and exit without starting the client.
     fn wait_for_start(processes: &SteamProcesses) -> Result<(), Error> {
-        let started = try_poll_until(APPEAR_DEADLINE, Duration::from_millis(300), || {
+        let late = "Steam was launched but did not appear within 20 seconds. Check for a Steam update or sign-in prompt.";
+        wait_for(APPEAR_DEADLINE, Duration::from_millis(300), late, || {
             if !processes.is_running()? {
                 return Ok(false);
             }
             thread::sleep(STABLE_FOR);
             processes.is_running()
-        })?;
-        if started {
-            Ok(())
-        } else {
-            Err("Steam was launched but did not appear within 20 seconds. Check for a Steam update or sign-in prompt.".into())
-        }
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::win32::hide_console;
+    use crate::{poll::poll_until, win32::hide_console};
     use std::time::Instant;
     use std::{
         cell::{Cell, RefCell},
@@ -131,11 +123,10 @@ mod tests {
                 executable,
                 process,
             };
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while !ready.is_file() && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(10));
-            }
-            assert!(ready.is_file(), "fixture did not report readiness");
+            let started = poll_until(Duration::from_secs(10), Duration::from_millis(10), || {
+                ready.is_file()
+            });
+            assert!(started, "fixture did not report readiness");
             steam
         }
 

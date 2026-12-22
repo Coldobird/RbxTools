@@ -1,18 +1,14 @@
 //! Groups and downloads between services on this computer.
 
 use super::*;
+use crate::poll::poll_until;
 use std::fs;
 use std::net::{Ipv6Addr, TcpListener};
 use std::path::Path;
-use std::thread;
 use std::time::Duration;
 
 fn wait_until(what: &str, done: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !done() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        thread::sleep(Duration::from_millis(20));
-    }
+    assert!(poll_until(Duration::from_secs(30), Duration::from_millis(20), done), "timed out waiting for {what}");
 }
 
 fn loopback() -> (TcpListener, SocketAddrV6) {

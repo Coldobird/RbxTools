@@ -28,6 +28,20 @@ pub fn try_poll_until(
     done()
 }
 
+/// Like [`try_poll_until`], failing with `late` when `timeout` passes first.
+pub fn wait_for(
+    timeout: Duration,
+    interval: Duration,
+    late: impl Into<Error>,
+    done: impl FnMut() -> Result<bool, Error>,
+) -> Result<(), Error> {
+    if try_poll_until(timeout, interval, done)? {
+        Ok(())
+    } else {
+        Err(late.into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

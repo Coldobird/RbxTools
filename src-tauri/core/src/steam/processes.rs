@@ -2,7 +2,7 @@
 
 use super::windows_path::WindowsPath;
 use crate::{
-    poll::try_poll_until,
+    poll::wait_for,
     win32::{last_error, OwnedHandle},
     Error,
 };
@@ -64,18 +64,14 @@ impl<'a> SteamProcesses<'a> {
 
     /// Terminates every client process of this installation, and only those.
     pub fn force_close(&self) -> Result<(), Error> {
-        let closed = try_poll_until(FORCE_CLOSE_DEADLINE, Duration::from_millis(100), || {
+        let late = "Steam's client processes did not finish closing. Try again.";
+        wait_for(FORCE_CLOSE_DEADLINE, Duration::from_millis(100), late, || {
             let processes = self.client()?;
             for &pid in &processes {
                 self.terminate(pid)?;
             }
             Ok(processes.is_empty())
-        })?;
-        if closed {
-            Ok(())
-        } else {
-            Err("Steam's client processes did not finish closing. Try again.".into())
-        }
+        })
     }
 
     fn terminate(&self, pid: u32) -> Result<(), Error> {

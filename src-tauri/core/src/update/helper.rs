@@ -233,7 +233,7 @@ fn rename_retry(from: &Path, to: &Path) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{update::verify::ExpectedFile, win32::hide_console};
+    use crate::{poll::poll_until, update::verify::ExpectedFile, win32::hide_console};
     use sha2::{Digest, Sha256};
 
     /// Three files in a temporary folder: the app, its update, and a backup slot.
@@ -329,14 +329,10 @@ mod tests {
         let staging = StagingFolder::at(env::var_os("RBX_UPDATE_PROCESS_DIRECTORY").unwrap());
         match role.as_str() {
             "old" => {
-                let started = Instant::now();
-                while !staging.has(Marker::Ready) {
-                    assert!(
-                        started.elapsed() < Duration::from_secs(10),
-                        "helper did not become ready"
-                    );
-                    thread::sleep(Duration::from_millis(10));
-                }
+                let ready = poll_until(Duration::from_secs(10), Duration::from_millis(10), || {
+                    staging.has(Marker::Ready)
+                });
+                assert!(ready, "helper did not become ready");
             }
             "new" => {
                 let plan = staging.read_plan().unwrap();

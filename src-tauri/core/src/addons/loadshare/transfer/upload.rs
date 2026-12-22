@@ -5,6 +5,7 @@
 use crate::addons::loadshare::network::link::{LinkWriter, SecureLink, SILENCE_LIMIT};
 use super::manifest::{ChunkMap, Manifest, CHUNK_SIZE};
 use crate::addons::loadshare::protocol::{ItemInfo, Need, Upload};
+use crate::poll::poll_until;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io;
@@ -118,14 +119,8 @@ impl Shares {
 
     /// Waits for the other links of `session`, up to `count`.
     fn collect(&self, session: u64, count: usize) -> Vec<LinkWriter> {
-        let deadline = Instant::now() + LINKS_TIMEOUT;
-        loop {
-            let ready = self.waiting.lock().unwrap().get(&session).map_or(0, |(_, links)| links.len());
-            if ready >= count || Instant::now() > deadline {
-                return self.waiting.lock().unwrap().remove(&session).map(|(_, links)| links).unwrap_or_default();
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
+        poll_until(LINKS_TIMEOUT, Duration::from_millis(20), || self.waiting.lock().unwrap().get(&session).map_or(0, |(_, links)| links.len()) >= count);
+        self.waiting.lock().unwrap().remove(&session).map(|(_, links)| links).unwrap_or_default()
     }
 }
 

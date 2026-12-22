@@ -1,7 +1,7 @@
 //! Steam's windows, and telling when its interface has finished loading.
 
 use super::{executable::SteamExecutable, processes::SteamProcesses};
-use crate::{poll::try_poll_until, Error};
+use crate::{poll::wait_for, Error};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM},
@@ -44,7 +44,8 @@ impl<'a> SteamUi<'a> {
     pub fn wait_until_ready(&self, previous: &[HWND]) -> Result<(), Error> {
         let mut readiness = UiReadiness::new(Instant::now());
         let mut missing_since = None;
-        let ready = try_poll_until(READY_DEADLINE, POLL, || {
+        let late = "Steam started, but its main UI did not become ready within 90 seconds. Check Steam for an update or sign-in prompt.";
+        wait_for(READY_DEADLINE, POLL, late, || {
             if !self.processes.is_running()? {
                 readiness = UiReadiness::new(Instant::now());
                 // Bootstrap and update handoffs may briefly replace steam.exe.
@@ -60,12 +61,7 @@ impl<'a> SteamUi<'a> {
                 .find(|window| !previous.contains(window));
             let sign_in = WindowSearch::run(&processes, false, WindowKind::is_sign_in);
             Ok(readiness.observe(Instant::now(), window, sign_in))
-        })?;
-        if ready {
-            Ok(())
-        } else {
-            Err("Steam started, but its main UI did not become ready within 90 seconds. Check Steam for an update or sign-in prompt.".into())
-        }
+        })
     }
 }
 

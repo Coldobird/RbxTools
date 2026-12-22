@@ -11,7 +11,8 @@
 //! otherwise delays reconnects by up to ~4 minutes after repeated connections.
 use super::{devtools::DevTools, executable::SteamExecutable, login::LoginChecker};
 use crate::win32::Registry;
-use crate::{poll::poll_until, Error};
+use crate::poll::{poll_until, wait_for};
+use crate::Error;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use windows_sys::Win32::System::Registry::HKEY_CURRENT_USER;
 
@@ -88,11 +89,8 @@ impl OfflineSwitch {
         let mut client = self.connect()?;
         // Works under NoLAN too; the simulated network loss ends with the process.
         client.eval("SteamClient.User.GoOffline(), true")?;
-        if poll_until(REFUSAL_TIMEOUT, POLL, || self.offline_mode_saved()) {
-            Ok(())
-        } else {
-            Err("Close the running game before restarting Steam offline.".into())
-        }
+        let refused = "Close the running game before restarting Steam offline.";
+        wait_for(REFUSAL_TIMEOUT, POLL, refused, || Ok(self.offline_mode_saved()))
     }
 
     /// Reconnects Steam to its servers and confirms login.
