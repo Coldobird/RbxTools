@@ -74,7 +74,7 @@ Use role variables and selectors. Sizes below are font size/line height. Classic
 - Use the 3px solid card border and shadow `inset 0 0 0 3px #994d57, inset 0 0 0 6px #763945, 0 0 0 3px #24131c, 5px 6px 0 #190e15`.
 - `.control-card` uses a flex column, padding 26 (21 at ≤1000px), min-height 340 (320 at ≤760px). Follow `.control-icon` with `h2` and a direct `p` (9px above, min-height 48, max-width 39ch).
 - `.control-icon` centers a 32px SVG in a 62×62 well, margin-bottom 20, `#ffd0b5` on `#351d28`, 3px field border, shadow `0 0 0 3px #24121c, inset 3px 3px #62303d`.
-- Use `ToolCard` for all library tools. Art/body split 42%/58%, card and art min-height 284. Stack at ≤760px with art min-height 185. Use a 60px add-on mark, optional status, body padding `30px 28px`, summary ≤34ch and stacked tags with 13px icons. Hover uses `#87414b`, border `#ce515b` and shadow `0 17px 45px #0709094a`.
+- Use `ToolCard` for all library tools. Art/body split 42%/58%, card and art min-height 284. Stack at ≤760px with art min-height 185. Use a 60px add-on mark, optional status, body padding `30px 28px` with its text top-aligned, summary ≤34ch and stacked tags with 13px icons. Hover uses `#87414b`, border `#ce515b` and shadow `0 17px 45px #0709094a`.
 
 **Primary / secondary button** (`.primary-button`, `.secondary-button`)
 - Full width, min-height 50, padding `10px 15px`, gap 9, 3px solid border. Use `width: auto` inline.

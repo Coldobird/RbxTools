@@ -48,9 +48,9 @@ for (const scenario of scenarios) {
       report.near(ink.center.y, InkMeter.center(await InkMeter.box(button)).y, `navigation ${iconType} to button center`);
     }
 
-    // Two tags on each tool card: Steamy Friends and LoadShare.
+    // Steamy Friends has two tags, LoadShare one.
     const tags = page.locator(".tool-tags > span");
-    await expect(tags).toHaveCount(4);
+    await expect(tags).toHaveCount(3);
     for (const tag of await tags.all()) {
       const tagIcon = await meter.measure(tag.locator(":scope > svg"));
       const tagText = await meter.measure(tag.locator(".ui-label"));

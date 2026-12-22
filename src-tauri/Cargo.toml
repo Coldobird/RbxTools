@@ -21,7 +21,7 @@ members = ["core", "desktop"]
 
 # The one app version; every crate in the workspace shares it.
 [workspace.package]
-version = "0.2.47"
+version = "0.2.49"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

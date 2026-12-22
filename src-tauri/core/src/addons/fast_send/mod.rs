@@ -8,6 +8,7 @@
 //! The app touches it only through [`FastSendService`].
 
 mod code;
+mod directory;
 mod download;
 mod firewall;
 mod group;
@@ -340,7 +341,8 @@ impl State {
         self.leave_for(Some(&id));
         let listener = net::listen()?;
         let address = SocketAddrV6::new(ip, listener.local_addr()?.port(), 0, 0);
-        let group = Group::open(id, secret, name, identity, listener, address, addresses)?;
+        let directory = Arc::new(directory::Ntfy::new(&secret));
+        let group = Group::open(id, secret, name, identity, listener, address, addresses, directory)?;
         self.group = Some(group.clone());
         Ok(group)
     }
@@ -561,11 +563,31 @@ mod tests {
         (listener, address)
     }
 
+    /// A directory kept in memory, standing in for the relay.
+    #[derive(Default)]
+    struct Board(Mutex<Vec<directory::Listing>>);
+
+    impl directory::Directory for Board {
+        fn my_ip(&self) -> Option<Ipv6Addr> {
+            Some(Ipv6Addr::LOCALHOST)
+        }
+        fn announce(&self, listing: &directory::Listing) {
+            self.0.lock().unwrap().push(listing.clone());
+        }
+        fn look_up(&self) -> Vec<directory::Listing> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
     /// Opens the group on loopback as `my_name`, reaching for `known`.
     fn open(name: &str, my_name: &str, known: Vec<SocketAddrV6>) -> Arc<Group> {
+        open_with(name, my_name, known, Arc::new(Board::default()))
+    }
+
+    fn open_with(name: &str, my_name: &str, known: Vec<SocketAddrV6>, board: Arc<Board>) -> Arc<Group> {
         let (listener, address) = loopback();
         let identity = Identity { key: code::hex(&link::random_bytes::<8>()), name: my_name.into() };
-        Group::open("g".into(), [9; 16], name.into(), identity, listener, address, known).unwrap()
+        Group::open("g".into(), [9; 16], name.into(), identity, listener, address, known, board).unwrap()
     }
 
     /// Where the code of `member` leads.
@@ -692,6 +714,28 @@ mod tests {
         wait_until("the fresh download", || !again.is_active());
         assert_eq!(again.transfer().phase(), TransferPhase::Done, "{:?}", again.transfer().error());
         assert_eq!(fs::read(fresh.path().join("big.bin")).unwrap(), data);
+    }
+
+    #[test]
+    fn a_stale_code_still_joins_through_the_directory() {
+        let board = Arc::new(Board::default());
+        let mina = open_with("Night Shift", "Mina", Vec::new(), board.clone());
+        // Nothing listens where the code leads anymore: Mina's address changed.
+        let stale = SocketAddrV6::new(Ipv6Addr::LOCALHOST, 1, 0, 0);
+        let bea = open_with("", "Bea", vec![stale], board);
+        wait_until("Bea to join", || bea.phase() != GroupPhase::Connecting);
+        assert_eq!(bea.phase(), GroupPhase::Connected, "{:?}", bea.error());
+        assert_eq!(bea.name(), "Night Shift");
+        wait_until("both to meet", || mina.members().len() == 2);
+    }
+
+    #[test]
+    fn a_join_fails_once_nobody_answers() {
+        let stale = SocketAddrV6::new(Ipv6Addr::LOCALHOST, 1, 0, 0);
+        let bea = open("", "Bea", vec![stale]);
+        wait_until("the join to end", || bea.phase() != GroupPhase::Connecting);
+        assert_eq!(bea.phase(), GroupPhase::Failed);
+        assert!(bea.error().is_some());
     }
 
     #[test]

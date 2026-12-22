@@ -33,6 +33,17 @@ impl SteamExecutable {
         Ok(Self(PathBuf::from(clean)))
     }
 
+    /// Makes Steam open its loopback client controls on every start, however
+    /// it is started, as `-cef-enable-debugging` does for one start. Network
+    /// pause needs them. Best effort: Steam's folder may not be writable.
+    pub fn enable_controls_on_every_start(&self) {
+        let Some(folder) = self.0.parent() else { return };
+        let marker = folder.join(".cef-enable-remote-debugging");
+        if !marker.exists() {
+            let _ = std::fs::write(marker, b"");
+        }
+    }
+
     /// Picks the Steam to use, in order: a running client, the saved location,
     /// the registry, then the usual install folders. Each source is read only
     /// when the earlier ones found nothing.

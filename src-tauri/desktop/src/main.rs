@@ -25,9 +25,6 @@ fn main() {
         println!("{}", serde_json::to_string(&status).expect("the status serializes"));
         return;
     }
-    let Some(_instance) = single_instance::acquire() else {
-        return;
-    };
     // `--ui-test` opens the UI test view; each `--scene name=value` then sets
     // one of its simulated states, as its panel would.
     let args: Vec<String> = std::env::args().collect();
@@ -36,5 +33,10 @@ fn main() {
         Some((name.to_owned(), value.to_owned()))
     });
     let screenshot = args.windows(2).find(|pair| pair[0] == "--screenshot").map(|pair| std::path::PathBuf::from(&pair[1]));
+    // Screenshots run beside the open app, and beside each other.
+    let instance = if screenshot.is_none() { single_instance::acquire() } else { None };
+    if screenshot.is_none() && instance.is_none() {
+        return;
+    }
     ui::run(args.iter().any(|arg| arg == "--ui-test"), scenes.collect(), screenshot);
 }

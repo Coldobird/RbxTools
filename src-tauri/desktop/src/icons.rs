@@ -6,7 +6,7 @@ use crate::paint::Glyph;
 
 pub const UPLOAD: Glyph = Glyph { grid: 24, path: "M11 20h2V8h2V6h-2V4h-2v2H9v2h2v12zM7 10V8h2v2H7zm0 0v2H5v-2h2zm10 0V8h-2v2h2zm0 0v2h2v-2h-2z" };
 pub const DOWNLOAD: Glyph = Glyph { grid: 24, path: "M11 4h2v12h2v2h-2v2h-2v-2H9v-2h2V4zM7 14v2h2v-2H7zm0 0v-2H5v2h2zm10 0v2h-2v-2h2zm0 0v-2h2v2h-2z" };
-pub const SHARE: Glyph = Glyph { grid: 13, path: "M10 0h3v2h-3zM9 2h4v1h-4zM7 3h2v1h-2zM5 4h2v1h-2zM0 5h5v1h-5zM0 6h3v1h-3zM0 7h5v1h-5zM5 8h2v1h-2zM7 9h2v1h-2zM9 10h4v1h-4zM10 11h3v2h-3z" };
+pub const SHARE: Glyph = Glyph { grid: 13, path: "M10 1h1v1h-1zM9 2h3v1h-3zM7 3h2v1h-2zM10 3h1v1h-1zM6 4h1v1h-1zM2 5h1v1h-1zM4 5h2v1h-2zM1 6h3v1h-3zM2 7h1v1h-1zM4 7h2v1h-2zM6 8h1v1h-1zM7 9h2v1h-2zM10 9h1v1h-1zM9 10h3v1h-3zM10 11h1v1h-1z" };
 pub const PLUS: Glyph = Glyph { grid: 24, path: "M10 4h4v6h6v4h-6v6h-4v-6H4v-4h6z" };
 pub const PLAY: Glyph = Glyph { grid: 16, path: "M3 1h2v14H3z M5 2h1v1H5z M5 3h2v1H5z M6 4h2v1H6z M7 5h2v1H7z M8 6h2v1H8z M9 7h2v2H9z M8 9h2v1H8z M7 10h2v1H7z M6 11h2v1H6z M5 12h2v1H5z M5 13h1v1H5z" };
 pub const PAUSE: Glyph = Glyph { grid: 24, path: "M10 20H4V4h6v16Zm8-16v16h-6V4h6Zm-4 2v12h2V6h-2ZM6 18h2V6H6v12Z" };

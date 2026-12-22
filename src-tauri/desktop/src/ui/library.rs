@@ -33,7 +33,7 @@ pub fn page(state: &AppState, layout: Layout, hovered: Option<&'static str>, cx:
         super::steamy::steam_mark().into_any_element(),
         "Steamy Friends",
         "Restart Steam or briefly pause its network connection.",
-        [(icons::RESTART, "Restart Steam"), (icons::WIFI, "Network control")],
+        &[(icons::RESTART, "Restart Steam"), (icons::WIFI, "Network control")],
         Some(art_status(state)),
     );
     let loadshare = tool_card(
@@ -46,7 +46,7 @@ pub fn page(state: &AppState, layout: Layout, hovered: Option<&'static str>, cx:
         shadowed_icon(icons::LOADSHARE, 60., color(colors::LOADSHARE_MARK), Some((4., 5., color(0x271418)))).into_any_element(),
         "LoadShare",
         "Share huge files with a group straight over IPv6. Everyone picks what to download.",
-        [(icons::WIFI, "Share groups"), (icons::RESTART, "Resumable")],
+        &[(icons::SHARE, "Share files")],
         None,
     );
     div()
@@ -101,7 +101,7 @@ fn tool_card(
     mark: AnyElement,
     name: &'static str,
     summary: &'static str,
-    tags: [(crate::paint::Glyph, &'static str); 2],
+    tags: &[(crate::paint::Glyph, &'static str)],
     status: Option<AnyElement>,
 ) -> impl IntoElement {
     let background = if hovered == Some(id) {
@@ -168,7 +168,6 @@ fn tool_card(
             .min_w(px(0.))
             .flex()
             .flex_col()
-            .justify_center()
             .py(px(30.))
             .px(px(28.))
             .child(text(div(), Type::CARD_TITLE).child(paragraph(name)))
@@ -183,7 +182,7 @@ fn tool_card(
                     .flex_col()
                     .gap(px(10.))
                     .text_color(ink)
-                    .children(tags.map(|(glyph, label)| {
+                    .children(tags.iter().map(|&(glyph, label)| {
                         div()
                             .flex()
                             .items_center()

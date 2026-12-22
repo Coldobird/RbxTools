@@ -52,7 +52,11 @@ impl LocalSteam {
 
 impl SteamControl for LocalSteam {
     fn inspect(&self, saved: Option<&Path>) -> Result<SteamInstallation, Error> {
-        SteamInstallation::inspect(saved)
+        let installation = SteamInstallation::inspect(saved)?;
+        if let Some(steam) = installation.executable() {
+            steam.enable_controls_on_every_start();
+        }
+        Ok(installation)
     }
 
     fn is_online(&self, steam: &SteamExecutable) -> Option<bool> {
