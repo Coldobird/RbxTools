@@ -18,8 +18,21 @@ pub fn is_minimized(hwnd: isize) -> bool {
     hwnd != 0 && unsafe { IsIconic(hwnd as _) != 0 }
 }
 
+/// Set once the alignment checks compare frames, which must differ only in what they hide.
+#[cfg(feature = "screenshot")]
+static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "screenshot")]
+pub fn hold_animations() {
+    HELD.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Windows' "Animation effects" setting.
 pub fn animations_enabled() -> bool {
+    #[cfg(feature = "screenshot")]
+    if HELD.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
     let mut enabled = 1i32;
     // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL.
     unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0) };

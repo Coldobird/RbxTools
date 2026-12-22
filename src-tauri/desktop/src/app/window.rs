@@ -12,21 +12,27 @@ use rbx_core::{
     app::{AppService, LocalSteam, PreferencesStore},
     timings, update,
 };
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 /// The window's default and minimum content sizes, as the Tauri build had.
 const WINDOW_SIZE: (f32, f32) = (1130., 860.);
 
 const MIN_SIZE: (f32, f32) = (740., 680.);
 
+/// Work for a window that opens out of sight and quits when done (needs the `screenshot` feature).
+pub enum Offscreen {
+    /// Renders the window once to this PNG file.
+    Screenshot(PathBuf),
+    /// Checks that icons and text look centred; the exit code says whether they do.
+    CheckAlignment,
+}
+
 /// Starts the app. `test_view` opens the UI test view, in the simulated
 /// `scenes` (see [`crate::model::testview::apply`]).
-/// With `screenshot`, the window opens off-screen, renders once to that PNG
-/// file and quits (needs the `screenshot` feature).
-pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<std::path::PathBuf>) {
+pub fn run(test_view: bool, scenes: Vec<(String, String)>, offscreen: Option<Offscreen>) {
     // `--scene keys=...`: keystrokes a screenshot types first, space-separated (`shift-a`, `backspace`).
     // Screenshots hide the test panel, as the web captures do, unless `--scene panel=shown`.
-    let show_panel = screenshot.is_none() || scenes.iter().any(|(name, value)| name == "panel" && value == "shown");
+    let show_panel = offscreen.is_none() || scenes.iter().any(|(name, value)| name == "panel" && value == "shown");
     let keys: Vec<String> = scenes.iter().filter(|(name, _)| name == "keys").flat_map(|(_, value)| value.split(' ').map(str::to_owned)).collect();
     // `--scene size=WxH`: the screenshot's window size, for the narrow layouts.
     let window_size = scenes
@@ -70,13 +76,13 @@ pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<st
         cx.on_window_closed(|cx, _| cx.quit()).detach();
 
         let mut bounds = Bounds::centered(None, size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), cx);
-        if screenshot.is_some() {
+        if offscreen.is_some() {
             // Shown but out of sight: a hidden window renders nothing.
             bounds.origin = gpui::point(px(-10000.), px(-10000.));
         }
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            focus: screenshot.is_none(),
+            focus: offscreen.is_none(),
             window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
             titlebar: Some(gpui::TitlebarOptions { title: Some(WINDOW_TITLE.into()), ..Default::default() }),
             ..Default::default()
@@ -99,9 +105,10 @@ pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<st
             })
             .await
             .expect("Unable to open the RBX Tools window");
-            if let Some(path) = screenshot {
-                screenshot::save_screenshot(window, path, keys, window_size, cx).await;
-                return;
+            match offscreen {
+                Some(Offscreen::Screenshot(path)) => return screenshot::save_screenshot(window, path, keys, window_size, cx).await,
+                Some(Offscreen::CheckAlignment) => return screenshot::check_alignment(window, cx).await,
+                None => {}
             }
             timings::mark("app.ready");
             cx.background_executor().spawn(async { update::complete_startup() }).await;

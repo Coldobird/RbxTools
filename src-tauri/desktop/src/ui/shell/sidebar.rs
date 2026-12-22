@@ -10,6 +10,7 @@ use crate::{
     paint::{bitmap, current_icon, painted, shadow, Fill, Panel},
     ui::{
         hover::{is_hovered, track_hover},
+        mark::mark,
         tools::TOOLS,
         widgets::{clickable, nudged, tip, Handler, IconPlace},
     },
@@ -135,7 +136,7 @@ fn brand(layout: Layout) -> impl IntoElement {
 }
 
 fn nav_count(count: usize) -> AnyElement {
-    text(div(), Type::BODY)
+    let badge = text(div(), Type::BODY)
         .ml_auto()
         .size(px(21.))
         .w(px(22.))
@@ -144,8 +145,8 @@ fn nav_count(count: usize) -> AnyElement {
         .line_height(px(10.))
         .bg(color(0x4c2732))
         .text_color(colors::ACCENT_SOFT)
-        .child(count.to_string())
-        .into_any_element()
+        .child(mark("nav-count-label", div().child(count.to_string())));
+    mark("nav-count", badge).into_any_element()
 }
 
 /// A `.nav-item` button.
@@ -180,6 +181,10 @@ impl NavItem {
             // The border keeps its room.
             (panel.padded(12., padding + 2.), colors::NAV_TEXT)
         };
+        let icon = mark(format_args!("{}-icon", self.id), self.mark);
+        let words = nudged(self.label).whitespace_nowrap().overflow_hidden().text_ellipsis();
+        let words = mark(format_args!("{}-label", self.id), words);
+        let name = self.id.clone();
         let item = text(panel, Type::BODY)
             .id(self.id)
             .row()
@@ -187,9 +192,9 @@ impl NavItem {
             .min_h(px(52.))
             .my(px(3.))
             .text_color(ink)
-            .child(self.mark)
-            .child(nudged(self.label).whitespace_nowrap().overflow_hidden().text_ellipsis())
+            .child(icon)
+            .child(words)
             .children(self.trailing);
-        clickable(track_hover(item, cx), true, cx, handler)
+        mark(name, clickable(track_hover(item, cx), true, cx, handler))
     }
 }

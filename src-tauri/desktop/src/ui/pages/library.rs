@@ -12,6 +12,7 @@ use crate::{
     paint::{icon, paragraph, raster},
     ui::{
         hover::{is_hovered, track_hover},
+        mark::mark,
         tools::{Tool, TOOLS},
         widgets::{card_panel, clickable, nudged, page_title, IconPlace, CARD_FILL},
     },
@@ -134,9 +135,9 @@ fn tool_card(tool: &'static Tool, width: f32, stacked: bool, status: Option<AnyE
                         div()
                             .row()
                             .gap(px(6.))
-                            .child(icon(glyph, 13., ink))
+                            .child(mark(format_args!("{label}-icon"), icon(glyph, 13., ink)))
                             // Long tags wrap beside their icon in narrow cards.
-                            .child(div().relative().top(px(1.)).min_w(px(0.)).child(paragraph(label)))
+                            .child(mark(format_args!("{label}-label"), nudged(paragraph(label)).min_w(px(0.))))
                     })),
             ),
     )
@@ -177,15 +178,16 @@ fn empty_slot(width: f32, narrow: bool) -> impl IntoElement {
         .shadow(vec![BoxShadow::new(px(0.), px(14.), color_alpha(0x0709092e).into()).blur_radius(px(38. / 2.))])
         .text_center()
         .text_color(ink)
-        .child(
+        .child(mark(
+            "slot",
             div()
                 .size(px(42.))
                 .border_1()
                 .border_dashed()
                 .border_color(color(0x566156))
                 .centered()
-                .child(icon(icons::PLUS, 24., ink)),
-        )
+                .child(mark("slot-icon", icon(icons::PLUS, 24., ink))),
+        ))
         .child(text(div(), Type::CARD_TITLE).mt(px(18.)).child(paragraph("Room for more.")))
         .child(div().mt(px(8.)).max_w(px(168.)).child(paragraph("The next useful little tool belongs here.")))
 }

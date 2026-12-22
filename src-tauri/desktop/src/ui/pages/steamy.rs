@@ -11,6 +11,7 @@ use crate::{
     model::{state::AppState, views::StatusIcon},
     paint::{current_icon, cut_corner_box, paragraph, shadow, Glyph, Panel},
     ui::{
+        mark::mark,
         tools::STEAMY,
         widgets::{button, nudged, text_button, tool_heading, Backdrop, IconPlace, AMBER, CARD_FILL, PRIMARY},
     },
@@ -68,7 +69,7 @@ fn heading_and_summary(heading: &'static str, summary: &'static str) -> [AnyElem
 }
 
 /// The status line: a cut-cornered box with an icon and a label.
-fn status_line(icon_state: Option<StatusIcon>, text_label: &'static str) -> impl IntoElement {
+fn status_line(name: &'static str, icon_state: Option<StatusIcon>, text_label: &'static str) -> impl IntoElement {
     // The Wi-Fi mark is top-heavy, so it drops 1px; "Network paused"'s descender
     // already centres its letters beside the Wi-Fi-off mark (alignment.css).
     let icon_element = icon_state.map(|state| {
@@ -76,7 +77,7 @@ fn status_line(icon_state: Option<StatusIcon>, text_label: &'static str) -> impl
         if state == StatusIcon::Connected { nudged(element).into_any_element() } else { element }
     });
     let text_element = if icon_state == Some(StatusIcon::Offline) { div().child(paragraph(text_label)) } else { nudged(paragraph(text_label)) };
-    div()
+    let line = div()
         .relative()
         .mt(px(16.))
         .mb(px(20.))
@@ -86,8 +87,9 @@ fn status_line(icon_state: Option<StatusIcon>, text_label: &'static str) -> impl
         .gap(px(9.))
         .text_color(colors::NOTE_TEXT)
         .child(cut_corner_box(colors::INSET, 5.).cover())
-        .children(icon_element)
-        .child(text_element.fill_width())
+        .children(icon_element.map(|icon| mark(format_args!("{name}-icon"), icon)))
+        .child(mark(format_args!("{name}-label"), text_element.fill_width()));
+    mark(name, line)
 }
 
 /// The Steam location link, centred under the card's button.
@@ -106,7 +108,7 @@ fn restart_card(state: &AppState, width: f32, padding: f32, cx: &mut Context<Rbx
     card(width, padding, false, &backdrop)
         .child(control_icon(icons::RESTART, 32., false))
         .children(heading_and_summary("Restart Steam", "Close Steam, then bring it right back for a fresh session."))
-        .child(status_line(state.restart_icon(), state.restart_status_text()))
+        .child(status_line("restart-status", state.restart_icon(), state.restart_status_text()))
         .child(
             button("restart", &PRIMARY, state.restart_button_label().unwrap_or_default())
                 .enabled(state.can_restart(), &backdrop)
@@ -121,7 +123,7 @@ fn network_card(state: &AppState, width: f32, padding: f32, cx: &mut Context<Rbx
     card(width, padding, paused, &backdrop)
         .child(control_icon(if paused { icons::WIFI_OFF } else { icons::WIFI }, 26., paused))
         .children(heading_and_summary(state.network_heading(), "Pause incoming and outgoing traffic for Steam only."))
-        .child(status_line(state.network_icon(), state.network_label()))
+        .child(status_line("network-status", state.network_icon(), state.network_label()))
         .child(
             button("network", if paused { &AMBER } else { &PRIMARY }, state.network_button_label())
                 .enabled(state.can_toggle_network(), &backdrop)

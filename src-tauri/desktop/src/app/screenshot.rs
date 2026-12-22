@@ -1,4 +1,5 @@
-//! `--screenshot`: renders the window off-screen to a PNG, after typing any `keys`.
+//! Off-screen work: `--screenshot` renders the window to a PNG, after typing any
+//! `keys`, and `--check-alignment` measures it.
 
 use super::RbxApp;
 #[cfg(feature = "screenshot")]
@@ -7,17 +8,30 @@ use {
     std::time::Duration,
 };
 
+/// Windows gives a window placed off every display a default place, so move it
+/// out of sight, where the pointer can't hover it.
+#[cfg(feature = "screenshot")]
+fn move_out_of_sight(window: gpui::WindowHandle<RbxApp>, cx: &mut gpui::AsyncApp) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER};
+    let _ = window.update(cx, |app, _, _| {
+        // SAFETY: moves this process's own window; a stale handle only fails the call.
+        unsafe { SetWindowPos(app.hwnd as _, std::ptr::null_mut(), -10000, -10000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) }
+    });
+}
+
+/// Ends the process with code 1 if anything is out of line.
+#[cfg(feature = "screenshot")]
+pub async fn check_alignment(window: gpui::WindowHandle<RbxApp>, cx: &mut gpui::AsyncApp) {
+    move_out_of_sight(window, cx);
+    let passed = super::alignment::check(window, cx).await;
+    std::process::exit(if passed { 0 } else { 1 });
+}
+
 /// Waits for the window to settle, then writes its frame to `path` and quits.
 #[cfg(feature = "screenshot")]
 pub async fn save_screenshot(window: gpui::WindowHandle<RbxApp>, path: std::path::PathBuf, keys: Vec<String>, (width, height): (f32, f32), cx: &mut gpui::AsyncApp) {
-    // Windows gives a window placed off every display a default size and place,
-    // so size it, then move it out of sight, where the pointer can't hover it.
-    let _ = window.update(cx, |app, window, _| {
-        window.resize(size(px(width), px(height)));
-        use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER};
-        // SAFETY: moves this process's own window; a stale handle only fails the call.
-        unsafe { SetWindowPos(app.hwnd as _, std::ptr::null_mut(), -10000, -10000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
-    });
+    let _ = window.update(cx, |_, window, _| window.resize(size(px(width), px(height))));
+    move_out_of_sight(window, cx);
     cx.background_executor().timer(Duration::from_millis(500)).await;
     for key in keys {
         // `hover:x,y` rests the pointer there; `click:x,y` also presses and releases the left button.
@@ -57,7 +71,17 @@ pub async fn save_screenshot(window: gpui::WindowHandle<RbxApp>, path: std::path
 }
 
 #[cfg(not(feature = "screenshot"))]
-pub async fn save_screenshot(_: gpui::WindowHandle<RbxApp>, _: std::path::PathBuf, _: Vec<String>, _: (f32, f32), cx: &mut gpui::AsyncApp) {
-    eprintln!("This build cannot take screenshots; build it with --features screenshot.");
-    cx.update(|cx| cx.quit());
+pub async fn save_screenshot(_: gpui::WindowHandle<RbxApp>, _: std::path::PathBuf, _: Vec<String>, _: (f32, f32), _: &mut gpui::AsyncApp) {
+    unavailable();
+}
+
+#[cfg(not(feature = "screenshot"))]
+pub async fn check_alignment(_: gpui::WindowHandle<RbxApp>, _: &mut gpui::AsyncApp) {
+    unavailable();
+}
+
+#[cfg(not(feature = "screenshot"))]
+fn unavailable() {
+    eprintln!("This build cannot draw off-screen; build it with --features screenshot.");
+    std::process::exit(2);
 }

@@ -2,6 +2,7 @@
 
 pub mod focus;
 pub mod hover;
+pub mod mark;
 pub mod motion;
 pub mod overlays;
 pub mod pages;

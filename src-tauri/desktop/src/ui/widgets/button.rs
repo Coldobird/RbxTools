@@ -8,6 +8,7 @@ use crate::{
     ui::{
         focus,
         hover::{is_hovered, track_hover},
+        mark::mark,
     },
 };
 use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, CursorStyle, Div, ElementId, Rgba, SharedString, Stateful};
@@ -135,14 +136,15 @@ impl Button {
 
     pub fn on_click(self, cx: &mut Context<RbxApp>, handler: impl Handler) -> Stateful<Div> {
         let enabled = self.disabled.is_none();
+        let words = mark(format_args!("{}-label", self.id), label(self.words));
         let (face, outer) = match self.style {
             Some(style) => {
                 let face = text(style.face(enabled && is_hovered(&self.id, cx)), Type::BODY).centered().gap(px(9.));
-                (face.children(self.leading).child(label(self.words)), style.outer)
+                (face.children(self.leading).child(words), style.outer)
             }
             None => {
                 let face = div().relative().row().gap(px(6.)).text_color(color(0xf3b4ab));
-                (face.children(self.leading).child(nudged(label(self.words))), &[][..])
+                (face.children(self.leading).child(nudged(words)), &[][..])
             }
         };
         let face = track_hover(face.id(self.id), cx);

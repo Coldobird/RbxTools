@@ -9,6 +9,9 @@ mod paint;
 mod platform;
 mod ui;
 
+use app::Offscreen;
+use std::path::PathBuf;
+
 fn main() {
     if let Some(code) = rbx_core::run_helper_from_args() {
         std::process::exit(code);
@@ -28,11 +31,14 @@ fn main() {
         let (name, value) = pair[1].split_once('=')?;
         Some((name.to_owned(), value.to_owned()))
     });
-    let screenshot = args.windows(2).find(|pair| pair[0] == "--screenshot").map(|pair| std::path::PathBuf::from(&pair[1]));
-    // Screenshots run beside the open app, and beside each other.
-    let instance = if screenshot.is_none() { platform::single_instance::acquire() } else { None };
-    if screenshot.is_none() && instance.is_none() {
+    let given = |flag: &str| args.iter().any(|arg| arg == flag);
+    let screenshot = args.windows(2).find(|pair| pair[0] == "--screenshot").map(|pair| Offscreen::Screenshot(PathBuf::from(&pair[1])));
+    let offscreen = if given("--check-alignment") { Some(Offscreen::CheckAlignment) } else { screenshot };
+    // Off-screen work runs beside the open app, and beside each other.
+    let instance = if offscreen.is_none() { platform::single_instance::acquire() } else { None };
+    if offscreen.is_none() && instance.is_none() {
         return;
     }
-    app::run(args.iter().any(|arg| arg == "--ui-test"), scenes.collect(), screenshot);
+    let test_view = given("--ui-test") || matches!(offscreen, Some(Offscreen::CheckAlignment));
+    app::run(test_view, scenes.collect(), offscreen);
 }

@@ -1,6 +1,8 @@
 //! The app: its state, services and window, and how one frame is put together.
 
 mod actions;
+#[cfg(feature = "screenshot")]
+mod alignment;
 mod animation;
 mod live;
 mod navigation;
@@ -39,7 +41,7 @@ use std::{
     sync::{Arc, OnceLock},
     time::Instant,
 };
-pub use window::run;
+pub use window::{run, Offscreen};
 
 pub const WINDOW_TITLE: &str = "RBX Tools";
 /// GPUI snaps layout edges to pixels rounding midpoints toward zero; Chromium

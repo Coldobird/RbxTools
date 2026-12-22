@@ -5,7 +5,10 @@ use crate::{
     design::{icons, layout::SCROLLBAR_GUTTER, theme::*},
     model::running::Action,
     paint::{current_icon, paragraph, shadow, Glyph, Panel},
-    ui::widgets::{button, clickable, nudged, Backdrop, Handler, TOAST_ACTION},
+    ui::{
+        mark::mark,
+        widgets::{button, clickable, nudged, Backdrop, Handler, TOAST_ACTION},
+    },
 };
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, Rgba, Stateful};
 
@@ -26,17 +29,19 @@ pub fn stack(app: &RbxApp, viewport_width: f32, cx: &mut Context<RbxApp>) -> Opt
     }
     let error = state.error.as_ref().map(|error| {
         let action = error.offers_steam_restart.then(|| {
-            button("toast-restart", &TOAST_ACTION, "Restart Steam")
+            let button = button("toast-restart", &TOAST_ACTION, "Restart Steam")
                 .enabled(state.running.can_start(Action::Restart), &Backdrop::new(ERROR.background))
-                .on_click(cx, |app, cx| app.restart_steam(false, cx))
+                .on_click(cx, |app, cx| app.restart_steam(false, cx));
+            mark("toast-restart", button)
         });
         toast(&ERROR, &error.message, action, dismiss_button("dismiss-error", cx, |app, cx| app.dismiss_error(cx)))
     });
     let notice = state.notice.as_ref().map(|notice| {
         let action = state.shows_update_button().then(|| {
-            button("toast-update", &TOAST_ACTION, "Update")
+            let button = button("toast-update", &TOAST_ACTION, "Update")
                 .enabled(state.can_install(), &Backdrop::new(SUCCESS.background))
-                .on_click(cx, |app, cx| app.install_update(cx))
+                .on_click(cx, |app, cx| app.install_update(cx));
+            mark("toast-update", button)
         });
         toast(&SUCCESS, &notice.message, action, dismiss_button("dismiss-notice", cx, |app, cx| app.dismiss_notice(cx)))
     });
@@ -52,7 +57,7 @@ fn dismiss_button(id: &'static str, cx: &mut Context<RbxApp>, handler: impl Hand
     clickable(element, true, cx, handler)
 }
 
-fn toast(look: &Look, message: &str, action: Option<Stateful<Div>>, dismiss: Stateful<Div>) -> AnyElement {
+fn toast(look: &Look, message: &str, action: Option<impl IntoElement>, dismiss: Stateful<Div>) -> AnyElement {
     let panel = Panel::new(look.background)
         .border(2., look.border)
         .inset(vec![shadow(2., 2., 0., colors::BEVEL)])
