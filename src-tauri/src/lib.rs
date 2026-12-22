@@ -8,6 +8,7 @@ mod addons;
 mod app;
 mod busy_flag;
 mod error;
+mod json_file;
 mod poll;
 mod steam;
 mod timings;

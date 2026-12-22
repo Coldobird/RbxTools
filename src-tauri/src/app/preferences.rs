@@ -1,13 +1,13 @@
 //! The user's saved settings.
 
-use crate::{steam::SteamExecutable, Error};
+use crate::{json_file::JsonFile, steam::SteamExecutable, Error};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Preferences {
     steam_path: Option<PathBuf>,
@@ -15,22 +15,16 @@ struct Preferences {
 
 /// The user's settings, saved as `settings.json` in the app's config folder.
 pub struct PreferencesStore {
-    file: PathBuf,
-    current: Mutex<Preferences>,
+    file: Mutex<JsonFile<Preferences>>,
 }
 
 impl PreferencesStore {
-    /// Opens the settings in `folder`; missing or unreadable settings start empty.
+    /// Opens the settings in `folder`; missing or damaged settings start empty.
     pub fn open(folder: &Path) -> std::io::Result<Self> {
         std::fs::create_dir_all(folder)?;
-        let file = folder.join("settings.json");
-        let preferences = std::fs::read(&file)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let file = JsonFile::open(Some(folder.join("settings.json")));
         Ok(Self {
-            file,
-            current: Mutex::new(preferences),
+            file: Mutex::new(file),
         })
     }
 
@@ -42,9 +36,11 @@ impl PreferencesStore {
         resolve: impl FnOnce(Option<&Path>) -> Result<(Option<PathBuf>, T), Error>,
     ) -> Result<T, Error> {
         let mut preferences = self.lock()?;
-        let (resolved, result) = resolve(preferences.steam_path.as_deref())?;
-        if resolved != preferences.steam_path {
-            self.save(&mut preferences, resolved)
+        let saved = &preferences.get().steam_path;
+        let (resolved, result) = resolve(saved.as_deref())?;
+        if resolved != *saved {
+            preferences
+                .update(|p| p.steam_path = resolved)
                 .map_err(|e| format!("Could not save detected Steam location: {e}"))?;
         }
         Ok(result)
@@ -52,26 +48,13 @@ impl PreferencesStore {
 
     /// Saves a Steam location the user chose.
     pub fn set_steam_path(&self, steam: &SteamExecutable) -> Result<(), Error> {
-        let mut preferences = self.lock()?;
-        self.save(&mut preferences, Some(steam.path().to_path_buf()))
+        self.lock()?
+            .update(|p| p.steam_path = Some(steam.path().to_path_buf()))
             .map_err(|e| format!("Could not save settings: {e}").into())
     }
 
-    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Preferences>, Error> {
-        self.current
-            .lock()
-            .map_err(|_| "Settings unavailable".into())
-    }
-
-    fn save(
-        &self,
-        preferences: &mut Preferences,
-        steam_path: Option<PathBuf>,
-    ) -> std::io::Result<()> {
-        let next = Preferences { steam_path };
-        std::fs::write(&self.file, serde_json::to_vec_pretty(&next)?)?;
-        *preferences = next;
-        Ok(())
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, JsonFile<Preferences>>, Error> {
+        self.file.lock().map_err(|_| "Settings unavailable".into())
     }
 }
 
