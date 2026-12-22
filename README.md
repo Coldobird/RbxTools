@@ -18,8 +18,6 @@
 
 **Windows 10/11 · 64-bit · No installation needed**
 
-If the app asks for WebView2, [get it from Microsoft](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
-
 ## Steamy Friends
 
 The first tool in the library helps you manage Steam:

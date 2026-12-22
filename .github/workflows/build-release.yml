@@ -44,7 +44,10 @@ jobs:
 
       - name: Set up Rust
         shell: pwsh
-        run: rustup default stable
+        # GPUI needs a newer Rust than the runner image may have preinstalled.
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
 
       - name: Restore Rust build cache
         uses: Swatinem/rust-cache@v2
@@ -62,14 +65,8 @@ jobs:
         run: npm run desktop:build:portable
 
       - name: Test native code
-        # The shell has no tests of its own; rbx-core reuses its release dependencies.
-        run: cargo test --release --manifest-path src-tauri/Cargo.toml -p rbx-core --lib
-
-      - name: Collect portable executable
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path release | Out-Null
-          Copy-Item -LiteralPath "src-tauri/target/release/rbx-tools.exe" -Destination "release/RBX-Tools.exe"
+        # The same profile as the build, to reuse its release dependencies.
+        run: cargo test --release --manifest-path src-tauri/Cargo.toml -p rbx-core -p rbx-desktop --lib --bins
 
       - name: Determine release target
         id: release
@@ -78,7 +75,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BENCHMARK_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark_only || false }}
         run: |
-          $version = (Get-Content -LiteralPath "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
+          $version = ((cargo pkgid --manifest-path src-tauri/Cargo.toml -p rbx-desktop) -split "[#@]")[-1]
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Unexpected app version: $version" }
           if ($env:BENCHMARK_ONLY -eq "true") {
             $tag = "v$version"
             $publish = $false

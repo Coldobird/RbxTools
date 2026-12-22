@@ -6,8 +6,7 @@ edition = "2021"
 publish = false
 
 [[bin]]
-# Renamed to rbx-tools when it replaces the Tauri shell.
-name = "rbx-tools-gpui"
+name = "rbx-tools"
 path = "src/main.rs"
 
 [features]
