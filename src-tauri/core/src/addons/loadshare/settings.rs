@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddrV6;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,49 +37,16 @@ pub struct KnownMember {
     pub name: String,
 }
 
-pub struct SettingsFile {
-    path: Option<PathBuf>,
-    pub current: Settings,
-}
-
-impl SettingsFile {
-    /// Reads the settings in `folder`; missing or unreadable ones start empty.
-    /// Without a folder nothing is saved.
-    pub fn open(folder: Option<PathBuf>) -> Self {
-        let path = folder.map(|f| f.join("loadshare.json"));
-        let current = path.as_deref().map_or_else(Settings::default, read);
-        Self { path, current }
-    }
-
-    pub fn save(&self) -> std::io::Result<()> {
-        let Some(path) = &self.path else { return Ok(()) };
-        if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        let temporary = path.with_extension("tmp");
-        std::fs::write(&temporary, serde_json::to_vec_pretty(&self.current)?)?;
-        std::fs::rename(&temporary, path)
-    }
-
+impl Settings {
     pub fn group(&self, id: &str) -> Option<&SavedGroup> {
-        self.current.groups.iter().find(|g| g.id == id)
+        self.groups.iter().find(|g| g.id == id)
     }
 
     /// Adds `group`, or updates the saved one with the same id.
     pub fn remember(&mut self, group: SavedGroup) {
-        match self.current.groups.iter_mut().find(|g| g.id == group.id) {
+        match self.groups.iter_mut().find(|g| g.id == group.id) {
             Some(saved) => *saved = group,
-            None => self.current.groups.push(group),
+            None => self.groups.push(group),
         }
     }
-}
-
-/// The settings at `path`. An unreadable file is set aside, with its group
-/// secrets, instead of being overwritten by the next save.
-fn read(path: &Path) -> Settings {
-    let Ok(bytes) = std::fs::read(path) else { return Settings::default() };
-    serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-        let _ = std::fs::rename(path, path.with_extension("bad.json"));
-        Settings::default()
-    })
 }

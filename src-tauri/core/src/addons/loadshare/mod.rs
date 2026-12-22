@@ -17,14 +17,14 @@ mod status;
 mod tests;
 mod transfer;
 
-use crate::Error;
+use crate::{json_file::JsonFile, Error};
 use code::GroupCode;
 pub use group::GroupPhase;
 pub use transfer::DownloadPhase;
 pub use status::{DownloadStatus, LoadShareStatus, GroupEntry, GroupStatus, ItemStatus, MemberStatus};
 use group::{Group, Identity};
 use protocol::{tidy_name, ItemInfo, MemberInfo, NAME_LIMIT};
-use settings::{KnownMember, SavedGroup, SettingsFile};
+use settings::{KnownMember, SavedGroup, Settings};
 use std::collections::HashMap;
 use std::net::SocketAddrV6;
 use std::path::PathBuf;
@@ -40,7 +40,9 @@ pub struct LoadShareService {
 }
 
 struct State {
-    settings: SettingsFile,
+    settings: JsonFile<Settings>,
+    /// This computer's key until one is saved, so it stays the same even if that fails.
+    new_key: String,
     group: Option<Arc<Group>>,
     downloads: Vec<Arc<Download>>,
     speeds: HashMap<String, Speed>,
@@ -51,7 +53,8 @@ impl LoadShareService {
     pub fn new(config_folder: Option<PathBuf>) -> Self {
         Self {
             state: Mutex::new(State {
-                settings: SettingsFile::open(config_folder),
+                settings: JsonFile::open(config_folder.map(|f| f.join("loadshare.json"))),
+                new_key: code::hex(&network::link::random_bytes::<16>()),
                 group: None,
                 downloads: Vec::new(),
                 speeds: HashMap::new(),
@@ -63,8 +66,7 @@ impl LoadShareService {
     pub fn set_name(&self, name: &str) -> Result<LoadShareStatus, Error> {
         let name = clean_name(name, "Choose the name the others see.")?;
         let mut state = self.state.lock().unwrap();
-        state.settings.current.name = Some(name);
-        state.settings.save()?;
+        state.settings.update(|s| s.name = Some(name))?;
         Ok(state.describe())
     }
 
@@ -86,7 +88,7 @@ impl LoadShareService {
         network::firewall::allow_inbound();
         let mut state = self.state.lock().unwrap();
         let id = code.group_id();
-        let group = match state.settings.group(&id).cloned() {
+        let group = match state.settings.get().group(&id).cloned() {
             Some(saved) => state.open(id, code.secret, saved.name, [vec![code.address], saved.addresses].concat())?,
             None => state.open(id, code.secret, String::new(), vec![code.address])?,
         };
@@ -98,7 +100,7 @@ impl LoadShareService {
     pub fn connect(&self, id: &str) -> Result<LoadShareStatus, Error> {
         network::firewall::allow_inbound();
         let mut state = self.state.lock().unwrap();
-        let saved = state.settings.group(id).cloned().ok_or("That group isn't saved anymore.")?;
+        let saved = state.settings.get().group(id).cloned().ok_or("That group isn't saved anymore.")?;
         let code = GroupCode::decode(&saved.code).ok_or("The saved code is damaged. Paste a fresh one.")?;
         let group = state.open(saved.id, code.secret, saved.name, [saved.addresses, vec![code.address]].concat())?;
         drop(state);
@@ -125,12 +127,11 @@ impl LoadShareService {
 
     pub fn forget_group(&self, id: &str) -> Result<LoadShareStatus, Error> {
         let mut state = self.state.lock().unwrap();
+        state.settings.update(|s| s.groups.retain(|g| g.id != id))?;
         if state.group.as_ref().is_some_and(|g| g.id == id) {
             state.leave();
         }
         state.downloads.retain(|d| d.group != id);
-        state.settings.current.groups.retain(|g| g.id != id);
-        state.settings.save()?;
         Ok(state.describe())
     }
 
@@ -198,8 +199,7 @@ impl LoadShareService {
             return Err("Choose a folder to save the files in.".into());
         }
         let mut state = self.state.lock().unwrap();
-        state.settings.current.save_folder = Some(folder);
-        state.settings.save()?;
+        state.settings.update(|s| s.save_folder = Some(folder))?;
         Ok(state.describe())
     }
 
@@ -225,25 +225,21 @@ impl LoadShareService {
 
 impl State {
     fn my_name(&self) -> String {
-        self.settings.current.name.clone().unwrap_or_else(computer_name)
+        self.settings.get().name.clone().unwrap_or_else(computer_name)
     }
 
-    /// Who this computer is in groups. Its key is made once and kept.
-    fn identity(&mut self) -> Result<Identity, Error> {
-        let key = match &self.settings.current.key {
-            Some(key) => key.clone(),
-            None => {
-                let key = code::hex(&network::link::random_bytes::<16>());
-                self.settings.current.key = Some(key.clone());
-                self.settings.save()?;
-                key
-            }
-        };
-        Ok(Identity { key, name: self.my_name() })
+    /// Who this computer is in groups. Its key is made once and kept. One that
+    /// can't be saved still works: saving the group then says what's wrong.
+    fn identity(&mut self) -> Identity {
+        if self.settings.get().key.is_none() {
+            let _ = self.settings.update(|s| _ = s.key.get_or_insert_with(|| self.new_key.clone()));
+        }
+        let key = self.settings.get().key.as_ref().unwrap_or(&self.new_key).clone();
+        Identity { key, name: self.my_name() }
     }
 
     fn save_folder(&self) -> PathBuf {
-        self.settings.current.save_folder.clone().unwrap_or_else(default_save_folder)
+        self.settings.get().save_folder.clone().unwrap_or_else(default_save_folder)
     }
 
     fn connected_group(&self) -> Result<Arc<Group>, Error> {
@@ -253,7 +249,7 @@ impl State {
     /// Opens group `id`, leaving the current one, and reaches for members
     /// at `addresses`. A group with no name yet is being joined.
     fn open(&mut self, id: String, secret: [u8; 16], name: String, addresses: Vec<SocketAddrV6>) -> Result<Arc<Group>, Error> {
-        let identity = self.identity()?;
+        let identity = self.identity();
         let ip = network::public_ipv6().ok_or(network::NO_IPV6_HERE)?;
         self.leave_for(Some(&id));
         let listener = network::listen()?;
@@ -291,12 +287,12 @@ impl State {
 
     /// The status the interface shows. Samples speeds, so it needs `&mut`.
     fn describe(&mut self) -> LoadShareStatus {
-        if let Some(group) = self.group.clone().filter(|g| self.settings.group(&g.id).is_some()) {
+        if let Ok(group) = self.connected_group() {
             // A failed save is tried again on the next status.
             let _ = self.remember(&group);
         }
         let current = self.group.as_ref().map(|g| g.id.clone());
-        let groups = self.settings.current.groups.iter().map(|g| GroupEntry { id: g.id.clone(), name: g.name.clone() }).collect();
+        let groups = self.settings.get().groups.iter().map(|g| GroupEntry { id: g.id.clone(), name: g.name.clone() }).collect();
         let group = self.group.clone().map(|g| self.describe_group(&g));
         let downloads: Vec<_> = self.downloads.iter().filter(|d| Some(&d.group) == current.as_ref()).cloned().collect();
         let downloads = downloads.iter().rev().map(|d| self.describe_download(d)).collect();
@@ -312,7 +308,7 @@ impl State {
     /// Saves `group` with where its members were reached and who they are,
     /// so it finds them next time even if the code's member is away.
     fn remember(&mut self, group: &Group) -> Result<(), Error> {
-        let saved = self.settings.group(&group.id);
+        let saved = self.settings.get().group(&group.id);
         let mut members: Vec<KnownMember> = group.members().into_iter().skip(1).map(|m| KnownMember { key: m.key, name: m.name }).collect();
         for known in saved.map_or(&[][..], |s| &s.members[..]) {
             if members.len() < MEMBER_LIMIT && members.iter().all(|m| m.key != known.key) {
@@ -327,8 +323,7 @@ impl State {
             members,
         };
         if saved != Some(&entry) {
-            self.settings.remember(entry);
-            self.settings.save()?;
+            self.settings.update(|s| s.remember(entry))?;
         }
         Ok(())
     }
@@ -341,7 +336,7 @@ impl State {
         let items = if connected { group.items() } else { Vec::new() };
         GroupStatus {
             id: group.id.clone(),
-            name: match self.settings.group(&group.id) {
+            name: match self.settings.get().group(&group.id) {
                 Some(saved) => saved.name.clone(),
                 // A group joined for the first time is named by the welcome.
                 None if group.name().is_empty() => "New group".into(),
@@ -365,7 +360,7 @@ impl State {
                 })
                 .collect(),
             members: members.iter().map(|m| MemberStatus { id: m.id, name: m.name.clone(), you: m.id == me }).collect(),
-            offline: match (connected, self.settings.group(&group.id)) {
+            offline: match (connected, self.settings.get().group(&group.id)) {
                 (true, Some(saved)) => {
                     let mut names: Vec<_> =
                         saved.members.iter().filter(|known| members.iter().all(|m| m.key != known.key)).map(|known| known.name.clone()).collect();

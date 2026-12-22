@@ -9,6 +9,7 @@ pub mod addons;
 pub mod app;
 mod busy_flag;
 mod error;
+mod json_file;
 mod poll;
 mod steam;
 pub mod timings;

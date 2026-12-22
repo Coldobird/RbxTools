@@ -1,9 +1,10 @@
 //! Which chunks the receiver already has, saved beside the files so an
 //! interrupted transfer picks up where it stopped.
 
+use crate::json_file::write_whole;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::Path;
 
 #[derive(Clone)]
 pub struct ChunkProgress {
@@ -18,7 +19,7 @@ impl ChunkProgress {
     }
 
     /// The saved progress, if it exists and fits a transfer of `total` chunks.
-    pub fn load(path: &PathBuf, total: u64) -> Option<Self> {
+    pub fn load(path: &Path, total: u64) -> Option<Self> {
         let bits = fs::read(path).ok()?;
         if bits.len() != total.div_ceil(8) as usize {
             return None;
@@ -28,10 +29,8 @@ impl ChunkProgress {
         Some(progress)
     }
 
-    pub fn save(&self, path: &PathBuf) -> io::Result<()> {
-        let temporary = path.with_extension("tmp");
-        fs::write(&temporary, &self.bits)?;
-        fs::rename(&temporary, path)
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        write_whole(path, &self.bits)
     }
 
     pub fn has(&self, chunk: u64) -> bool {
