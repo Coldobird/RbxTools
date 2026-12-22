@@ -3,9 +3,9 @@
 - The user's word “commit” always includes committing and pushing to `origin/main`; bump the application patch version unless they specify another version.
 - Every commit request must run `npm run test:ui` before committing. Fix any failures and rerun until it passes; do not weaken the alignment assertions or tolerance.
 - Every new application version must automatically create a GitHub Release when its first `main` build completes.
-- The release tag is `v` followed by the version in `src-tauri/tauri.conf.json`.
+- The release tag is `v` followed by the version in `[workspace.package]` of `src-tauri/Cargo.toml`. While the Tauri shell remains, `src-tauri/tauri.conf.json` and `package.json` must carry the same version; its build checks this.
 - Ordinary commits that do not change to an unreleased version still build and upload an Actions artifact, but do not create another release.
-- Whenever the application version is bumped, build it locally and publish the matching executable, NSIS installer, and `latest.json` to the shared OneDrive Builds folder for shared local distribution. The in-app updater uses the portable executable and SHA-256 digest from GitHub Releases. Verify that the OneDrive manifest names the new version and installer. If OneDrive is unavailable, report that the publish is incomplete.
+- Whenever the application version is bumped, build it locally with `npm run desktop:build` and publish the matching executable, NSIS installer, and `latest.json` to the shared OneDrive Builds folder for shared local distribution. The in-app updater uses the portable executable and SHA-256 digest from GitHub Releases. Verify that the OneDrive manifest names the new version and installer. If OneDrive is unavailable, report that the publish is incomplete.
 
 # Commit delegation
 
