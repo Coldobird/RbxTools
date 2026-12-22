@@ -12,7 +12,7 @@ the next login waits for a refill. Reproduced: 12 rapid reconnects, then a 66 s 
 ## What the app does now
 
 Steam runs with `-cef-enable-debugging` (RBX Tools' Restart Steam adds it). RBX Tools uses the
-loopback DevTools endpoint (`127.0.0.1:8080`, `SharedJSContext`) — see `src-tauri/core/src/steam/offline.rs`.
+loopback DevTools endpoint (`127.0.0.1:8080`, `SharedJSContext`) — see `crates/core/src/steam/offline.rs`.
 
 | Action | Control | Measured |
 | --- | --- | --- |

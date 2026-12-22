@@ -1,11 +1,11 @@
 # Release policy
 
 - The user's word “commit” always includes committing and pushing to `origin/main`; bump the application patch version unless they specify another version.
-- Every commit request must run `npm run test:ui` before committing. Fix any failures and rerun until it passes; do not weaken the alignment assertions or tolerance.
+- Every commit request must run `cargo test-ui` before committing. Fix any failures and rerun until it passes; do not weaken the alignment assertions or tolerance.
 - Every new application version must automatically create a GitHub Release when its first `main` build completes.
-- The release tag is `v` followed by the version in `[workspace.package]` of `src-tauri/Cargo.toml`. While the Tauri shell remains, `src-tauri/tauri.conf.json` and `package.json` must carry the same version; its build checks this.
+- The release tag is `v` followed by the version in `[workspace.package]` of `Cargo.toml`.
 - Ordinary commits that do not change to an unreleased version still build and upload an Actions artifact, but do not create another release.
-- Whenever the application version is bumped, build it locally with `npm run desktop:build` and publish the matching executable, NSIS installer, and `latest.json` to the shared OneDrive Builds folder for shared local distribution. The in-app updater uses the portable executable and SHA-256 digest from GitHub Releases. Verify that the OneDrive manifest names the new version and installer. If OneDrive is unavailable, report that the publish is incomplete.
+- Whenever the application version is bumped, build it locally with `scripts/package-desktop.ps1` and publish the matching executable, NSIS installer, and `latest.json` to the shared OneDrive Builds folder for shared local distribution. The in-app updater uses the portable executable and SHA-256 digest from GitHub Releases. Verify that the OneDrive manifest names the new version and installer. If OneDrive is unavailable, report that the publish is incomplete.
 
 # Commit delegation
 
@@ -19,19 +19,20 @@
 - The whole app stays visually consistent. Never give one page or add-on its own type sizes, fonts, weights or control sizes. Change the shared value for the whole app instead.
 - Add-on names carry a very subtle sexual innuendo: deniable, and never explicit in the UI.
 - Keep all new images, logos, and interface icons in the established GBA pixel-art style: square pixels, crisp edges, stepped curves, and the app's burgundy, red, and peach palette.
-- Reuse the shared pixel icon set in `src/ui/components/PixelIcons.tsx` for interface controls and statuses. Avoid mixing in smooth outline icons or photographic assets.
+- Reuse the shared pixel icon set in `crates/desktop/src/design/icons.rs` for interface controls and statuses. Avoid mixing in smooth outline icons or photographic assets.
 
 # UI test view
 
-- Activate or exit the installed app's UI test view with **Ctrl+Shift+T**. In a browser preview, append **`?ui-test=1`** to the app URL (for example `http://127.0.0.1:1420/?ui-test=1`).
+- Activate or exit the installed app's UI test view with **Ctrl+Shift+T**. From a terminal, `cargo run -p rbx-desktop -- --ui-test` starts in it, and `--scene name=value` (for example `--scene page=steamy --scene steam=paused`) sets its controls.
 - Use this view for future UI checks. Its controls preview both pages, all Steam states, success/error/update toasts and stacks, Settings/startup-update/force-restart modals, busy states, and update errors. Hide controls for unobstructed screenshots.
-- The view uses the actual app components with simulated actions; Steam, network, file dialogs, and installation commands are disabled. Toasts remain visible for inspection. Exit returns to normal operation; reopening a URL with `?ui-test=1` reactivates test mode.
+- The view uses the actual app components with simulated actions; Steam, network, file dialogs, and installation commands are disabled. Toasts remain visible for inspection. Exit returns to normal operation.
+- For a picture without opening a window on screen, add `--features screenshot` before the `--`, and `--screenshot <file.png>` after it. `--scene size=1000x680` sets the window size and `--scene keys="tab enter"` types first.
 
 # UI alignment checks
 
-- After changing typography, icons, badges, or layout CSS, run `npm run test:ui` in addition to the relevant frontend checks.
-- These browser checks measure the visible pixels of icons and text in the UI test view. Centering an element's CSS box alone is insufficient.
-- Keep the alignment tolerance at one CSS pixel. Fix the UI when a check fails; do not widen the tolerance to accept a regression.
+- After changing typography, icons, badges, or layout, run `cargo test-ui` in addition to `cargo test --workspace`.
+- These checks measure the visible pixels of icons and text in the UI test view. Centering an element's layout box alone is insufficient. To check another element, name it with `mark` (`crates/desktop/src/ui/mark.rs`) and measure it in `crates/desktop/src/app/alignment.rs`.
+- Keep the alignment tolerance at one layout pixel. Fix the UI when a check fails; do not widen the tolerance to accept a regression.
 
 # Long-running test monitoring
 

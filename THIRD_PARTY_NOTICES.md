@@ -2,7 +2,7 @@
 
 ## Pixelarticons
 
-Selected interface icon paths in `src/PixelIcons.tsx` are from [Pixelarticons](https://github.com/halfmage/pixelarticons), version 2.4.1.
+Selected interface icon paths in `crates/desktop/src/design/icons.rs` are from [Pixelarticons](https://github.com/halfmage/pixelarticons), version 2.4.1.
 
 MIT License
 
@@ -28,8 +28,8 @@ SOFTWARE.
 
 ## SVG Spinners
 
-The four-block busy indicator in `src/PixelIcons.tsx` and
-`src/pixel-spinner.css` adapts the block animation patterns from
+The four-block busy indicator in `crates/desktop/src/paint/icon.rs` and
+`crates/desktop/src/ui/widgets/status_icon.rs` adapts the block animation patterns from
 [SVG Spinners](https://github.com/n3r4zzurr0/svg-spinners).
 
 MIT License
