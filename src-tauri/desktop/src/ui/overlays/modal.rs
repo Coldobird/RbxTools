@@ -8,43 +8,41 @@ use crate::{
         loadshare::Confirm,
         state::{AppState, Modal},
     },
-    paint::{current_icon, icon, paragraph, Fill, Glyph},
+    paint::{current_icon, icon, paragraph, Glyph},
     ui::{
         focus,
-        widgets::{button, card_panel, clickable_unfocused, fade_when_disabled, Backdrop, MODAL_SECONDARY, PRIMARY, SMALL},
+        widgets::{text_field::placed, button, card_panel, clickable_unfocused, fade, Backdrop, MODAL_SECONDARY, PRIMARY, SMALL},
     },
 };
-use gpui::{div, prelude::*, px, rgba, AnyElement, Context};
+use gpui::{div, prelude::*, px, AnyElement, Context, Div, Rgba, SharedString, Stateful};
 
-const BACKGROUND: u32 = 0x59303a;
-const INTRO: u32 = 0xe2b6aa;
-const ACCENT: u32 = 0xed7b80;
+/// What a dialog's close button or backdrop does.
+type Close = fn(&mut RbxApp, &mut Context<RbxApp>);
 
 /// The open dialog over a dimmed window.
 pub fn layer(app: &RbxApp, modal: Modal, viewport_width: f32, cx: &mut Context<RbxApp>) -> impl IntoElement {
     let state = &app.state;
-    let backdrop = Backdrop::new(Fill::Solid(color(BACKGROUND)));
+    let backdrop = Backdrop::new(colors::DIALOG);
     let body: Vec<AnyElement> = match modal {
         Modal::Settings => settings(app, &backdrop, cx),
-        Modal::Update => update(state, app.hovered, &backdrop, cx),
-        Modal::Force => force_restart(state, app.hovered, &backdrop, cx),
+        Modal::Update => update(state, &backdrop, cx),
+        Modal::Force => force_restart(state, cx),
     };
     frame(body, app.can_close_modal(), &backdrop, viewport_width, cx, |app, cx| app.close_modal(cx), |app, cx| app.dismiss_modal(cx))
 }
 
 /// LoadShare's question before a step that interrupts someone.
-pub fn confirm_layer(app: &RbxApp, confirm: &Confirm, viewport_width: f32, cx: &mut Context<RbxApp>) -> impl IntoElement {
-    let backdrop = Backdrop::new(Fill::Solid(color(BACKGROUND)));
-    let hovered = app.hovered;
+pub fn confirm_layer(confirm: &Confirm, viewport_width: f32, cx: &mut Context<RbxApp>) -> impl IntoElement {
+    let backdrop = Backdrop::new(colors::DIALOG);
     let body = vec![
         heading(icons::ALERT, confirm.title.clone()),
         intro(confirm.message.clone()),
         actions([
-            action(button("confirm-no", &MODAL_SECONDARY, confirm.no, true, hovered, &backdrop, cx, |app, cx| app.loadshare_do(|state| state.answer(false), cx))),
-            action(button("confirm-yes", &PRIMARY, confirm.yes, true, hovered, &backdrop, cx, |app, cx| app.loadshare_do(|state| state.answer(true), cx))),
+            action(button("confirm-no", &MODAL_SECONDARY, confirm.no).on_click(cx, |app, cx| app.answer(false, cx))),
+            action(button("confirm-yes", &PRIMARY, confirm.yes).on_click(cx, |app, cx| app.answer(true, cx))),
         ]),
     ];
-    let no = |app: &mut RbxApp, cx: &mut Context<RbxApp>| app.loadshare_do(|state| state.answer(false), cx);
+    let no: Close = |app, cx| app.answer(false, cx);
     frame(body, true, &backdrop, viewport_width, cx, no, no)
 }
 
@@ -54,34 +52,26 @@ fn frame(
     backdrop: &Backdrop,
     viewport_width: f32,
     cx: &mut Context<RbxApp>,
-    on_close: fn(&mut RbxApp, &mut Context<RbxApp>),
-    dismiss: fn(&mut RbxApp, &mut Context<RbxApp>),
+    on_close: Close,
+    dismiss: Close,
 ) -> impl IntoElement {
-    let backdrop = backdrop.clone();
-    let backdrop = &backdrop;
     let close = div()
         .id("modal-close")
         .absolute()
         .top(px(3. + 24.))
         .right(px(3. + 20.))
         .size(px(28.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_color(color(0xffcfbc))
+        .centered()
+        .text_color(colors::CLOSE)
+        .focus_visible(|style| style.text_color(colors::CLOSE_HOVER))
         .child(current_icon(icons::CLOSE, 19.));
-    let close = close.focus_visible(|style| style.text_color(color(0xfff1d4)));
-    let close = if can_close { focus::focusable_underlined(close, cx) } else { close };
-    let close = clickable_unfocused(fade_when_disabled(close, can_close, backdrop, vec![]), can_close, cx, on_close);
-    let dialog = text(
-        card_panel(backdrop.fill, 0xce6971).div(),
-        Type::BODY,
-    )
+    let close = if can_close { focus::focusable_underlined(close, cx) } else { fade(close, backdrop, vec![]) };
+    let close = clickable_unfocused(close, can_close, cx, on_close);
+    let dialog = text(card_panel(backdrop.fill, colors::CARD_BORDER).padded(24., 24.), Type::BODY)
     .id("modal")
     .w(px(540.))
     .max_w_full()
-    .p(px(3. + 24.))
-    .text_color(color(colors::TEXT))
+    .text_color(colors::TEXT)
     // Presses inside the dialog stay here; the backdrop dismisses on the rest.
     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
     .child(close)
@@ -96,30 +86,27 @@ fn frame(
         .bottom_0()
         .w(px(viewport_width - SCROLLBAR_GUTTER))
         .p(px(25.))
-        .flex()
-        .items_center()
-        .justify_center()
+        .centered()
         // shortcut: the web backdrop also blurs the window 6px; GPUI has no backdrop filter, so it only dims.
-        .bg(rgba(0x080b0acc))
+        .bg(color_alpha(0x080b0acc))
         // The test panel above occludes the backdrop, so its clicks never dismiss (`ignoreFocusFrom`).
         .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |app, _, _, cx| dismiss(app, cx)))
         .child(dialog)
 }
 
-fn heading(glyph: Glyph, title: impl Into<gpui::SharedString>) -> AnyElement {
+fn heading(glyph: Glyph, title: impl Into<SharedString>) -> AnyElement {
     div()
-        .flex()
-        .items_center()
+        .row()
         .gap(px(12.))
         .pr(px(28.))
         .min_h(px(28.))
-        .child(icon(glyph, 26., color(ACCENT)))
+        .child(icon(glyph, 26., colors::ACCENT))
         .child(text(div(), Type::CARD_TITLE).relative().top(px(1.)).min_w(px(0.)).child(paragraph(title)))
         .into_any_element()
 }
 
 fn intro(text_value: String) -> AnyElement {
-    div().mt(px(18.)).text_color(color(INTRO)).child(paragraph(text_value)).into_any_element()
+    div().mt(px(18.)).text_color(colors::DIALOG_TEXT).child(paragraph(text_value)).into_any_element()
 }
 
 fn actions(children: [AnyElement; 2]) -> AnyElement {
@@ -127,23 +114,23 @@ fn actions(children: [AnyElement; 2]) -> AnyElement {
 }
 
 /// A dialog's action button: at least 132 x 42.
-fn action(element: gpui::Stateful<gpui::Div>) -> AnyElement {
+fn action(element: Stateful<Div>) -> AnyElement {
     element.min_w(px(132.)).min_h(px(42.)).into_any_element()
 }
 
-fn force_restart(state: &AppState, hovered: Option<&'static str>, backdrop: &Backdrop, cx: &mut Context<RbxApp>) -> Vec<AnyElement> {
+fn force_restart(state: &AppState, cx: &mut Context<RbxApp>) -> Vec<AnyElement> {
     let paused = if state.status.network_paused { "The network will stay paused. " } else { "" };
     vec![
         heading(icons::RESTART, "Force restart Steam?"),
         intro(format!("Force-close Steam and restart it? {paused}This can interrupt downloads and cloud sync.")),
         actions([
-            action(button("force-cancel", &MODAL_SECONDARY, "Cancel", true, hovered, backdrop, cx, |app, cx| app.close_modal(cx))),
-            action(button("force-restart", &PRIMARY, "Force restart", true, hovered, backdrop, cx, |app, cx| app.restart_steam(true, cx))),
+            action(button("force-cancel", &MODAL_SECONDARY, "Cancel").on_click(cx, |app, cx| app.close_modal(cx))),
+            action(button("force-restart", &PRIMARY, "Force restart").on_click(cx, |app, cx| app.restart_steam(true, cx))),
         ]),
     ]
 }
 
-fn update(state: &AppState, hovered: Option<&'static str>, backdrop: &Backdrop, cx: &mut Context<RbxApp>) -> Vec<AnyElement> {
+fn update(state: &AppState, backdrop: &Backdrop, cx: &mut Context<RbxApp>) -> Vec<AnyElement> {
     let version = state.update.available.clone().unwrap_or_default();
     let mut body = vec![
         heading(icons::RESTART, "Update available"),
@@ -151,10 +138,10 @@ fn update(state: &AppState, hovered: Option<&'static str>, backdrop: &Backdrop, 
     ];
     body.extend(state.update.error.clone().map(intro));
     body.push(actions([
-        action(button("update-cancel", &MODAL_SECONDARY, "Cancel", !state.is_installing(), hovered, backdrop, cx, |app, cx| {
+        action(button("update-cancel", &MODAL_SECONDARY, "Cancel").enabled(!state.is_installing(), backdrop).on_click(cx, |app, cx| {
             app.close_modal(cx)
         })),
-        action(button("update-install", &PRIMARY, state.install_button_label(), state.can_install(), hovered, backdrop, cx, |app, cx| {
+        action(button("update-install", &PRIMARY, state.install_button_label()).enabled(state.can_install(), backdrop).on_click(cx, |app, cx| {
             app.install_update(cx)
         })),
     ]));
@@ -162,7 +149,7 @@ fn update(state: &AppState, hovered: Option<&'static str>, backdrop: &Backdrop, 
 }
 
 fn settings(app: &RbxApp, backdrop: &Backdrop, cx: &mut Context<RbxApp>) -> Vec<AnyElement> {
-    let (state, hovered) = (&app.state, app.hovered);
+    let state = &app.state;
     let enabled = !state.is_busy();
     let loadshare = &app.loadshare.state;
     vec![
@@ -170,51 +157,44 @@ fn settings(app: &RbxApp, backdrop: &Backdrop, cx: &mut Context<RbxApp>) -> Vec<
         setting_row(
             "Steam location".into(),
             state.steam_path_label().to_owned(),
-            button("browse", &SMALL, "Browse", enabled, hovered, backdrop, cx, |app, cx| app.choose_steam_executable(cx)).into_any_element(),
+            button("browse", &SMALL, "Browse").enabled(enabled, backdrop).on_click(cx, |app, cx| app.choose_steam_executable(cx)).into_any_element(),
         ),
         // LoadShare's row (`FastSendSettings.tsx`): the name the others see.
-        {
-            let handle = gpui::Focusable::focus_handle(app.loadshare.name.read(cx), cx);
-            focus::register(&handle, cx);
-            gpui::Empty.into_any_element()
-        },
         setting_row_in(
             "LoadShare name".into(),
             loadshare.hints.name.clone().unwrap_or_else(|| "The others in your groups see this.".into()),
-            if loadshare.hints.name.is_some() { 0xffb5a1 } else { INTRO },
-            div().w(px(160.)).child(app.loadshare.name.clone()).into_any_element(),
+            if loadshare.hints.name.is_some() { colors::ERROR_HINT } else { colors::DIALOG_TEXT },
+            div().w(px(160.)).child(placed(&app.loadshare.name, cx)).into_any_element(),
         ),
         setting_row(
             state.update_settings_title(),
             state.update_settings_description().to_owned(),
-            button("settings-update", &SMALL, state.update_settings_button_label(), enabled, hovered, backdrop, cx, |app, cx| {
+            button("settings-update", &SMALL, state.update_settings_button_label()).enabled(enabled, backdrop).on_click(cx, |app, cx| {
                 app.update_from_settings(cx)
             })
             .into_any_element(),
         ),
-        text(div(), Type::FOOTNOTE).mt(px(23.)).text_color(color(colors::VERSION)).child(paragraph(state.settings_footnote())).into_any_element(),
+        text(div(), Type::FOOTNOTE).mt(px(23.)).text_color(colors::VERSION).child(paragraph(state.settings_footnote())).into_any_element(),
     ]
 }
 
 /// A label and description beside its control, over a rule.
 fn setting_row(title: String, description: String, control: AnyElement) -> AnyElement {
-    setting_row_in(title, description, INTRO, control)
+    setting_row_in(title, description, colors::DIALOG_TEXT, control)
 }
 
-fn setting_row_in(title: String, description: String, description_ink: u32, control: AnyElement) -> AnyElement {
+fn setting_row_in(title: String, description: String, description_ink: Rgba, control: AnyElement) -> AnyElement {
     div()
-        .flex()
-        .items_center()
+        .row()
         .gap(px(18.))
         .py(px(21.))
         .border_b(px(1.))
         .border_color(color(0x9b5661))
         .child(
             div()
-                .flex_1()
-                .min_w(px(0.))
+                .fill_width()
                 .child(paragraph(title))
-                .child(div().mt(px(5.)).text_color(color(description_ink)).child(paragraph(description))),
+                .child(div().mt(px(5.)).text_color(description_ink).child(paragraph(description))),
         )
         .child(div().flex_shrink_0().max_w(px(160.)).child(control))
         .into_any_element()

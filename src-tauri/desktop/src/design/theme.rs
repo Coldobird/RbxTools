@@ -1,32 +1,87 @@
 //! The shared design values from docs/design-system.md, as the web UI computes
 //! them at the default (large) type scale.
 
-use gpui::{px, rgb, rgba, Div, FontFeatures, FontWeight, Hsla, Styled};
+pub use super::arrange::Arrange;
+use gpui::{px, FontFeatures, FontWeight, Rgba, Styled};
 use std::sync::{Arc, LazyLock};
 
-pub fn color(hex: u32) -> Hsla {
-    rgb(hex).into()
+/// `#rrggbb`. GPUI's `rgb` isn't `const`, which the palette needs.
+pub const fn color(hex: u32) -> Rgba {
+    color_alpha(hex << 8 | 0xff)
 }
 
-/// `0xRRGGBBAA`.
-pub fn color_alpha(hex: u32) -> Hsla {
-    rgba(hex).into()
+/// `#rrggbbaa`.
+pub const fn color_alpha(hex: u32) -> Rgba {
+    let [r, g, b, a] = hex.to_be_bytes();
+    Rgba { r: r as f32 / 255., g: g as f32 / 255., b: b as f32 / 255., a: a as f32 / 255. }
 }
 
+/// The palette of docs/design-system.md. A colour used once stays where it is used.
 pub mod colors {
-    pub const PAGE: u32 = 0x28181e;
-    pub const TEXT: u32 = 0xffdbc9;
-    pub const ACCENT_SOFT: u32 = 0xffd0bc;
-    pub const VERSION: u32 = 0xbf898a;
-    pub const NAV_TEXT: u32 = 0xf0c3b5;
-    pub const NAV_ACTIVE_TEXT: u32 = 0xffe1cf;
-    pub const NAV_HOVER: u32 = 0x713640;
-    pub const CARD_TEXT: u32 = 0xf0c7bb;
-    pub const TITLE_SHADOW: u32 = 0x1b1017;
-    pub const EMPTY_TEXT: u32 = 0xd3a59f;
+    use super::{color, Rgba};
+
+    // Page and text
+    pub const PAGE: Rgba = color(0x28181e);
+    pub const TEXT: Rgba = color(0xffdbc9);
+    pub const ACCENT: Rgba = color(0xed7b80);
+    pub const ACCENT_SOFT: Rgba = color(0xffd0bc);
+    pub const MUTED: Rgba = color(0xd6a99f);
+    pub const VERSION: Rgba = color(0xbf898a);
+    pub const BORDER: Rgba = color(0xa8535c);
+    pub const TITLE_SHADOW: Rgba = color(0x1b1017);
+    pub const SELECTED_TEXT: Rgba = color(0x29151c);
+
+    // Sidebar
+    pub const NAV_TEXT: Rgba = color(0xf0c3b5);
+    pub const NAV_ACTIVE_TEXT: Rgba = color(0xffe1cf);
+    pub const NAV_HOVER: Rgba = color(0x713640);
+    pub const NAV_ACTIVE: Rgba = color(0x88434c);
+
+    // Cards and what sits in them
+    pub const CARD_BORDER: Rgba = color(0xce6971);
+    pub const CARD_TEXT: Rgba = color(0xf0c7bb);
+    pub const DESCRIPTION: Rgba = color(0xf5d0c1);
+    pub const HIGHLIGHT: Rgba = color(0xfff0dc);
+    pub const EMPTY_TEXT: Rgba = color(0xd3a59f);
+    pub const INSET: Rgba = color(0x512733);
+    pub const NOTE_TEXT: Rgba = color(0xffdac8);
+    pub const SUNKEN: Rgba = color(0x351d28);
+    pub const FIELD_BORDER: Rgba = color(0xc56673);
+    pub const FIELD_SHADOW: Rgba = color(0x24121c);
+    pub const DROP_SHADOW: Rgba = color(0x190e15);
+    pub const BEVEL: Rgba = color(0x79404b);
+
+    // Buttons
+    pub const BUTTON_TEXT: Rgba = color(0xffe1ca);
+    pub const BUTTON_LIGHT: Rgba = color(0xed9090);
+    pub const SMALL_TEXT: Rgba = color(0xffe1cc);
+    pub const SMALL_BORDER: Rgba = color(0xd97b82);
+    pub const CLOSE: Rgba = color(0xffcfbc);
+    pub const CLOSE_HOVER: Rgba = color(0xfff1d4);
+
+    // Dialogs and notices
+    pub const DIALOG: Rgba = color(0x59303a);
+    pub const DIALOG_TEXT: Rgba = color(0xe2b6aa);
+    pub const SUCCESS: Rgba = color(0x384031);
+    pub const SUCCESS_TEXT: Rgba = color(0xe2efc7);
+
+    // States
+    pub const INVALID: Rgba = color(0xff9485);
+    pub const ERROR_HINT: Rgba = color(0xffb5a1);
+    pub const AMBER: Rgba = color(0xffd294);
+
+    // What you send, and what you receive
+    pub const SEND_FILL: Rgba = color(0xffb19c);
+    pub const SEND_INK: Rgba = color(0xffd0b5);
+    pub const RECEIVE_FILL: Rgba = color(0xbed79e);
+    pub const RECEIVE_INK: Rgba = color(0xd9efb6);
+    pub const RECEIVE_SHADE: Rgba = color(0x9fbd7f);
+    pub const SEND_SHADE: Rgba = CARD_BORDER;
+
+    // Tool marks
     /// The Steamy Friends mark: its PNG under the web UI's CSS recolor filter.
-    pub const STEAM_MARK: u32 = 0xffcfc3;
-    pub const LOADSHARE_MARK: u32 = 0xffd0b5;
+    pub const STEAM_MARK: Rgba = color(0xffcfc3);
+    pub const LOADSHARE_MARK: Rgba = SEND_INK;
 }
 
 /// A text role: family, size, line height and weight together.
@@ -61,8 +116,9 @@ impl Type {
 static KERNING: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(vec![("kern".into(), 1)])));
 
 /// Applies a text role to an element.
-pub fn text(div: Div, role: Type) -> Div {
-    div.font_family(role.family)
+pub fn text<T: Styled>(element: T, role: Type) -> T {
+    element
+        .font_family(role.family)
         .font_features(KERNING.clone())
         .text_size(px(role.size))
         .line_height(px(role.line_height))

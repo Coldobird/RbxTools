@@ -11,10 +11,13 @@ use crate::{
     design::{layout::Layout, theme::*},
     model::{
         state::{AppState, Page},
+        testview,
         views::StatusIcon,
     },
+    platform::window::window_handle,
     ui::{
         focus::{self, DialogFocus},
+        hover,
         overlays::{
             modal,
             test_panel::{self, TestPanel},
@@ -67,8 +70,6 @@ pub struct RbxApp {
     pub page_scroll: PageScroll,
     pub test_panel: TestPanel,
     pub dialog_focus: DialogFocus,
-    /// The hovered control's id; boxes painted by `Panel` change colour on hover.
-    pub hovered: Option<&'static str>,
     pub background: Background,
     pub hwnd: isize,
     pub focus: FocusHandle,
@@ -76,6 +77,43 @@ pub struct RbxApp {
     pub redraw: Option<(u64, Task<()>)>,
     /// The sidebar's status icon and when it appeared, for its fade.
     pub sidebar_icon: Option<(StatusIcon, u64)>,
+}
+
+impl RbxApp {
+    fn new(test_view: bool, show_panel: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        cx.observe_window_activation(window, |app, window, cx| {
+            if window.is_window_active() {
+                app.window_shown(cx);
+            }
+        })
+        .detach();
+        let mut app = Self {
+            state: AppState::initial(test_view),
+            loadshare: LoadShare::new(!test_view, window, cx),
+            page_scroll: PageScroll::default(),
+            test_panel: TestPanel::new(show_panel),
+            dialog_focus: DialogFocus::default(),
+            background: Background::default(),
+            hwnd: window_handle(window),
+            focus,
+            redraw: None,
+            sidebar_icon: None,
+        };
+        app.start(cx);
+        app
+    }
+
+    /// Puts the test view in a simulated state (`--scene name=value`).
+    fn apply_scene(&mut self, name: &str, value: &str) -> Result<(), String> {
+        match name {
+            // The screenshot's own settings.
+            "keys" | "panel" | "size" => Ok(()),
+            _ if name.starts_with("loadshare") => self.apply_loadshare_scene(name, value),
+            _ => testview::apply(&mut self.state, name, value),
+        }
+    }
 }
 
 impl Render for RbxApp {
@@ -94,17 +132,17 @@ impl Render for RbxApp {
         }
         let sidebar_opacity = self.sidebar_icon_opacity(tool_icon, cx);
         focus::begin_frame(cx);
+        hover::begin_frame(cx);
         focus::enter(focus::Region::Page, cx);
-        let hovered = self.hovered;
         let page = match self.state.page {
-            Page::Library => library::page(&self.state, layout, hovered, cx).into_any_element(),
-            Page::Steamy => steamy::page(&self.state, layout, hovered, cx).into_any_element(),
+            Page::Library => library::page(&self.state, layout, cx).into_any_element(),
+            Page::Steamy => steamy::page(&self.state, layout, cx).into_any_element(),
             Page::LoadShare => loadshare::page(self, layout, cx),
         };
         self.sync_loadshare_fields(window, cx);
         focus::enter(focus::Region::Dialog, cx);
         let modal = match (&self.loadshare.state.confirm, self.state.modal) {
-            (Some(confirm), _) => Some(modal::confirm_layer(self, &confirm.clone(), viewport_width, cx).into_any_element()),
+            (Some(confirm), _) => Some(modal::confirm_layer(&confirm.clone(), viewport_width, cx).into_any_element()),
             (None, Some(modal)) => Some(modal::layer(self, modal, viewport_width, cx).into_any_element()),
             (None, None) => None,
         };
@@ -113,7 +151,7 @@ impl Render for RbxApp {
         focus::enter(focus::Region::Panel, cx);
         let test_panel = test_panel::panel(self, viewport_width, cx);
         focus::enter(focus::Region::Sidebar, cx);
-        let sidebar = sidebar::sidebar(&self.state, layout, tool_icon.map(|icon| (icon, sidebar_opacity)), hovered, cx);
+        let sidebar = sidebar::sidebar(&self.state, layout, tool_icon.map(|icon| (icon, sidebar_opacity)), cx);
         let modal_open = modal.is_some();
         self.dialog_focus.update(modal_open, "modal-close", window, cx);
         let (padding_top, padding_x, padding_bottom) = layout.main_padding();
@@ -164,8 +202,8 @@ impl Render for RbxApp {
             .on_action(cx.listener(|_, _: &FocusPrevious, window, cx| focus::step(false, window, cx)))
             .size_full()
             .relative()
-            .bg(color(colors::PAGE))
-            .text_color(color(colors::TEXT))
+            .bg(colors::PAGE)
+            .text_color(colors::TEXT)
             .child(content)
     }
 }

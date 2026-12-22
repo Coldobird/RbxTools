@@ -11,10 +11,14 @@ use crate::{
     platform::file_dialog,
 };
 use gpui::{point, px, ClipboardItem, Context, Focusable, Window};
+use rbx_core::{addons::loadshare::LoadShareService, Error};
 use std::time::Duration;
 
 const POLL: Duration = Duration::from_millis(500);
 const COPIED: Duration = Duration::from_secs(2);
+
+/// A file dialog over the window, and the paths chosen in it.
+pub type Picker = fn(isize) -> Vec<String>;
 
 impl RbxApp {
     /// Sets a test view scene; `loadshare=<fixture>` opens the page on it.
@@ -97,24 +101,35 @@ impl RbxApp {
         cx.spawn(async move |this, cx| poll_once(&this, cx).await).detach();
     }
 
-    /// Sends `command` to the backend and shows its answer or its error.
-    pub fn send(&mut self, command: Command, cx: &mut Context<Self>) {
-        self.loadshare.state.begin(&command);
-        cx.notify();
+    /// Runs `work` on the backend, then hands its result, or its error's words, to `then`.
+    fn with_backend<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&LoadShareService) -> Result<T, Error> + Send + 'static,
+        then: impl FnOnce(&mut LoadShareState, Result<T, String>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         if self.state.test_view {
-            self.loadshare.state.finish(&command, Err(model::NOT_LIVE.into()));
-            return;
+            return self.loadshare_edit(|state| then(state, Err(model::NOT_LIVE.into())), cx);
         }
+        let service = cx.global::<Services>().fast_send.clone();
+        let working = cx.background_executor().spawn(async move { work(&service).map_err(|error| error.message().to_owned()) });
         cx.spawn(async move |this, cx| {
-            let service = cx.update(|cx| cx.global::<Services>().fast_send.clone());
-            let sent = command.clone();
-            let result = cx.background_executor().spawn(async move { sent.run(&service).map_err(|e| e.message().to_owned()) }).await;
-            let _ = this.update(cx, |app, cx| {
-                app.loadshare.state.finish(&command, result);
-                cx.notify();
-            });
+            let result = working.await;
+            let _ = this.update(cx, |app, cx| app.loadshare_edit(|state| then(state, result), cx));
         })
         .detach();
+    }
+
+    /// Sends `command` to the backend and shows its answer or its error.
+    pub fn send(&mut self, command: Command, cx: &mut Context<Self>) {
+        self.loadshare_edit(|state| state.begin(&command), cx);
+        let sent = command.clone();
+        self.with_backend(move |service| sent.run(service), move |state, result| state.finish(&command, result), cx);
+    }
+
+    /// Answers LoadShare's question.
+    pub fn answer(&mut self, yes: bool, cx: &mut Context<Self>) {
+        self.loadshare_do(|state| state.answer(yes), cx);
     }
 
     /// Applies a page action, sending the command it returns, if any.
@@ -138,23 +153,14 @@ impl RbxApp {
     pub fn copy_code(&mut self, cx: &mut Context<Self>) {
         let Some(group) = &self.loadshare.state.status.group else { return };
         cx.write_to_clipboard(ClipboardItem::new_string(group.code.clone()));
-        self.loadshare.state.copied = true;
-        self.loadshare.state.error = None;
-        self.loadshare.copied = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(COPIED).await;
-            let _ = this.update(cx, |app, cx| {
-                app.loadshare.state.copied = false;
-                cx.notify();
-            });
-        }));
-        cx.notify();
+        self.loadshare_edit(|state| (state.copied, state.error) = (true, None), cx);
+        self.loadshare.copied = Some(self.after(COPIED, cx, |app, _| app.loadshare.state.copied = false));
     }
 
     /// Asks Windows for paths, then shares them or saves to them.
-    pub fn pick(&mut self, picker: fn(isize) -> Vec<String>, to_command: fn(Vec<String>) -> Command, cx: &mut Context<Self>) {
+    pub fn pick(&mut self, picker: Picker, to_command: fn(Vec<String>) -> Command, cx: &mut Context<Self>) {
         if self.state.test_view {
-            self.loadshare.state.error = Some(model::NOT_LIVE.into());
-            return cx.notify();
+            return self.loadshare_edit(|state| state.error = Some(model::NOT_LIVE.into()), cx);
         }
         let owner = self.hwnd;
         cx.spawn(async move |this, cx| {
@@ -168,24 +174,11 @@ impl RbxApp {
 
     /// Opens a folder in Explorer; only its errors show.
     pub fn open_folder(&mut self, item: Option<String>, cx: &mut Context<Self>) {
-        if self.state.test_view {
-            self.loadshare.state.error = Some(model::NOT_LIVE.into());
-            return cx.notify();
-        }
-        cx.spawn(async move |this, cx| {
-            let service = cx.update(|cx| cx.global::<Services>().fast_send.clone());
-            let result = cx
-                .background_executor()
-                .spawn(async move { if let Some(item) = item { service.show_download(&item) } else { service.open_save_folder() } })
-                .await;
-            if let Err(error) = result {
-                let _ = this.update(cx, |app, cx| {
-                    app.loadshare.state.error = Some(error.message().to_owned());
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        self.with_backend(
+            move |service| if let Some(item) = item { service.show_download(&item) } else { service.open_save_folder() },
+            |state, result| if let Err(error) = result { state.error = Some(error) },
+            cx,
+        );
     }
 
     pub fn item_action(&mut self, action: ItemAction, id: String, cx: &mut Context<Self>) {
@@ -199,8 +192,8 @@ impl RbxApp {
     }
 }
 
-pub fn path_strings(paths: Vec<std::path::PathBuf>) -> Vec<String> {
-    paths.into_iter().map(|p| p.display().to_string()).collect()
+fn path_strings(paths: impl IntoIterator<Item = std::path::PathBuf>) -> Vec<String> {
+    paths.into_iter().map(|path| path.display().to_string()).collect()
 }
 
 pub fn pick_files(owner: isize) -> Vec<String> {
@@ -208,11 +201,11 @@ pub fn pick_files(owner: isize) -> Vec<String> {
 }
 
 pub fn pick_share_folder(owner: isize) -> Vec<String> {
-    path_strings(file_dialog::choose_folder(owner, "Choose a folder to share").into_iter().collect())
+    path_strings(file_dialog::choose_folder(owner, "Choose a folder to share"))
 }
 
 pub fn pick_save_folder(owner: isize) -> Vec<String> {
-    path_strings(file_dialog::choose_folder(owner, "Choose where to save downloads").into_iter().collect())
+    path_strings(file_dialog::choose_folder(owner, "Choose where to save downloads"))
 }
 
 /// Reads the backend's status once and shows it if it changed; false once the app is gone.

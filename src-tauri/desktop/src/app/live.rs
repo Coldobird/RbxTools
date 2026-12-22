@@ -80,6 +80,17 @@ pub async fn read_status(cx: &AsyncApp) -> Result<SteamStatus, Error> {
 }
 
 impl RbxApp {
+    /// Changes the app once `delay` has passed; dropping the task cancels it.
+    pub fn after(&self, delay: Duration, cx: &mut Context<Self>, change: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |app, cx| {
+                change(app, cx);
+                cx.notify();
+            });
+        })
+    }
+
     /// Starts live status polling and update checks, outside the test view.
     pub fn start(&mut self, cx: &mut Context<Self>) {
         self.background = Background::default();
@@ -95,7 +106,7 @@ impl RbxApp {
                 let Ok(()) = this.update(cx, |app, cx| {
                     match result {
                         Ok(check) => app.update_checked(check.update.map(|update| update.version), startup, cx),
-                        Err(error) => app.set_update(|update| update.error = Some(error.message().into()), cx),
+                        Err(error) => app.update_failed(&error, cx),
                     }
                 }) else {
                     return;
@@ -210,13 +221,7 @@ impl RbxApp {
 
     /// Shows "Loaded" for a few seconds after a restart.
     pub fn show_loaded_briefly(&mut self, cx: &mut Context<Self>) {
-        self.background.loaded_timeout = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(LOADED_VISIBLE).await;
-            let _ = this.update(cx, |app, cx| {
-                app.state.restart_phase = None;
-                cx.notify();
-            });
-        }));
+        self.background.loaded_timeout = Some(self.after(LOADED_VISIBLE, cx, |app, _| app.state.restart_phase = None));
     }
 
     /// Shows an error toast, or clears it; a repeated message keeps its original timer.
@@ -224,23 +229,18 @@ impl RbxApp {
         if error == self.state.error {
             return;
         }
-        self.background.error_expiry = None;
-        let expires = error.is_some() && !self.state.test_view;
         self.state.error = error;
-        if expires {
-            self.background.error_expiry = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(ERROR_VISIBLE).await;
-                let _ = this.update(cx, |app, cx| {
-                    app.state.error = None;
-                    cx.notify();
-                });
-            }));
-        }
+        let expires = self.state.error.is_some() && !self.state.test_view;
+        self.background.error_expiry = expires.then(|| self.after(ERROR_VISIBLE, cx, |app, _| app.state.error = None));
         cx.notify();
     }
 
     pub fn set_update(&mut self, change: impl FnOnce(&mut UpdateState), cx: &mut Context<Self>) {
         change(&mut self.state.update);
         cx.notify();
+    }
+    /// Shows why an update check or install failed, where updates are shown.
+    pub fn update_failed(&mut self, error: &Error, cx: &mut Context<Self>) {
+        self.set_update(|update| update.error = Some(error.message().into()), cx);
     }
 }

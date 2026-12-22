@@ -62,9 +62,10 @@ impl Glyph {
 }
 
 impl Edges {
-    /// The nonzero winding number of a ray from (x, y) towards +x.
-    pub fn winding(&self, x: f32, y: f32) -> i32 {
-        self.0
+    /// Whether a point is inside the path: a ray from it towards +x has a nonzero winding number.
+    pub fn contains(&self, (x, y): (f32, f32)) -> bool {
+        let winding: i32 = self
+            .0
             .iter()
             .filter(|(ex, ..)| *ex > x)
             .map(|&(_, y0, y1)| {
@@ -76,7 +77,8 @@ impl Edges {
                     0
                 }
             })
-            .sum()
+            .sum();
+        winding != 0
     }
 }
 
@@ -116,7 +118,7 @@ mod tests {
     #[test]
     fn plus_glyph_fills_its_cross_at_native_size() {
         let edges = icons::PLUS.edges();
-        let inside = |x: u32, y: u32| edges.winding(x as f32 + 0.5, y as f32 + 0.5) != 0;
+        let inside = |x: u32, y: u32| edges.contains((x as f32 + 0.5, y as f32 + 0.5));
         assert!(inside(11, 5) && inside(5, 11) && inside(11, 11));
         assert!(!inside(5, 5) && !inside(19, 19) && !inside(3, 11));
     }
@@ -124,7 +126,7 @@ mod tests {
     #[test]
     fn pause_glyph_keeps_its_holes() {
         let edges = icons::PAUSE.edges();
-        let inside = |x: f32, y: f32| edges.winding(x, y) != 0;
+        let inside = |x: f32, y: f32| edges.contains((x, y));
         assert!(inside(4.5, 4.5) && inside(12.5, 4.5));
         assert!(!inside(6.5, 10.5) && !inside(14.5, 10.5), "the bars are outlines with hollow centres");
     }

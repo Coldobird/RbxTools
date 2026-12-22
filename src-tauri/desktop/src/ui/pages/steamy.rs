@@ -4,80 +4,66 @@
 use crate::{
     app::RbxApp,
     design::{
-        assets, icons,
+        icons,
         layout::{half_column, Layout},
         theme::*,
     },
     model::{state::AppState, views::StatusIcon},
-    paint::{bitmap, cut_corner_box, icon, paragraph, shadow, Fill, Panel},
-    ui::widgets::{button, card_fill, nudged, text_button, tool_heading, Backdrop, IconPlace, AMBER, PRIMARY},
+    paint::{current_icon, cut_corner_box, paragraph, shadow, Glyph, Panel},
+    ui::{
+        tools::STEAMY,
+        widgets::{button, nudged, text_button, tool_heading, Backdrop, IconPlace, AMBER, CARD_FILL, PRIMARY},
+    },
 };
-use gpui::{div, prelude::*, px, AnyElement, Context};
+use gpui::{div, prelude::*, px, AnyElement, Context, Div};
 
 const GRID_GAP: f32 = 20.;
 
-pub fn page(state: &AppState, layout: Layout, hovered: Option<&'static str>, cx: &mut Context<RbxApp>) -> impl IntoElement {
+pub fn page(state: &AppState, layout: Layout, cx: &mut Context<RbxApp>) -> impl IntoElement {
     // Two columns rounded down to even widths, then one at 760px.
     let column = if layout.compact() { layout.content_width() } else { half_column(layout.content_width(), GRID_GAP) };
     // `.control-card` padding: 26, then 21 at 1000px.
     let padding = if layout.narrow() { 21. } else { 26. };
-    tool_heading(steam_mark(), "Steamy Friends", layout, cx)
+    tool_heading(&STEAMY, layout, cx)
         .child(
             div()
                 .flex()
                 .when(layout.compact(), |grid| grid.flex_col())
                 .gap(px(GRID_GAP))
-                .child(restart_card(state, column, padding, hovered, cx))
-                .child(network_card(state, column, padding, hovered, cx)),
+                .child(restart_card(state, column, padding, cx))
+                .child(network_card(state, column, padding, cx)),
         )
 }
 
-/// `.steam-friend-logo`: the Steamy Friends mark at 60px with its drop shadow.
-pub fn steam_mark() -> impl IntoElement {
-    bitmap(assets::steamy_friends_mark(), 60., 60., Some(color(colors::STEAM_MARK)), Some((3., 3., color(0x29151c))))
-}
-
 /// A `.control-card`, recording its background for the faded controls inside.
-fn card(width: f32, padding: f32, paused: bool, backdrop: &Backdrop) -> gpui::Div {
-    text(backdrop.card(if paused { 0x8d7348 } else { 0xce6971 }).div(), Type::BODY)
-        .w(px(width))
-        .min_h(px(340.))
-        .flex()
-        .flex_col()
-        .p(px(3. + padding))
-        .text_color(color(colors::TEXT))
+fn card(width: f32, padding: f32, paused: bool, backdrop: &Backdrop) -> Div {
+    let border = if paused { color(0x8d7348) } else { colors::CARD_BORDER };
+    text(backdrop.card(border).padded(padding, padding), Type::BODY).w(px(width)).min_h(px(340.)).column().text_color(colors::TEXT)
 }
 
 /// The framed icon well at a card's top.
-fn control_icon(mark: AnyElement, paused: bool) -> impl IntoElement {
-    let (ink, background, border) = if paused { (0xefca8c, 0x403622, 0x846f44) } else { (0xffd0b5, 0x351d28, 0xc56673) };
-    Panel {
-        background: Some(Fill::Solid(color(background))),
-        border: 3.,
-        border_color: Some(color(border)),
-        inset: vec![shadow(3., 3., 0., color(0x62303d))],
-        outer: vec![shadow(0., 0., 3., color(0x24121c))],
-        ..Default::default()
-    }
-    .div()
-    .size(px(62.))
-    .mb(px(20.))
-    .flex()
-    .items_center()
-    .justify_center()
-    .text_color(color(ink))
-    .child(mark)
-}
-
-/// The well's colour, for the glyph inside it.
-fn well_ink(paused: bool) -> gpui::Hsla {
-    color(if paused { 0xefca8c } else { 0xffd0b5 })
+fn control_icon(glyph: Glyph, side: f32, paused: bool) -> impl IntoElement {
+    let (ink, background, border) = if paused {
+        (color(0xefca8c), color(0x403622), color(0x846f44))
+    } else {
+        (colors::SEND_INK, colors::SUNKEN, colors::FIELD_BORDER)
+    };
+    Panel::new(background)
+        .border(3., border)
+        .inset(vec![shadow(3., 3., 0., color(0x62303d))])
+        .outer(vec![shadow(0., 0., 3., colors::FIELD_SHADOW)])
+        .div()
+        .size(px(62.))
+        .mb(px(20.))
+        .centered()
+        .text_color(ink)
+        .child(current_icon(glyph, side))
 }
 
 fn heading_and_summary(heading: &'static str, summary: &'static str) -> [AnyElement; 2] {
     [
         text(div(), Type::CARD_TITLE).child(paragraph(heading)).into_any_element(),
-        div().mt(px(9.)).min_h(px(48.)).max_w(px(273.)).text_color(color(0xf5d0c1)).child(paragraph(summary)).into_any_element(),
+        div().mt(px(9.)).min_h(px(48.)).max_w(px(273.)).text_color(colors::DESCRIPTION).child(paragraph(summary)).into_any_element(),
     ]
 }
 
@@ -96,57 +82,50 @@ fn status_line(icon_state: Option<StatusIcon>, text_label: &'static str) -> impl
         .mb(px(20.))
         .p(px(12.))
         .min_h(px(43.))
-        .flex()
-        .items_center()
+        .row()
         .gap(px(9.))
-        .text_color(color(0xffdac8))
-        .child(cut_corner_box(color(0x512733), 5.).absolute().top_0().left_0().size_full())
+        .text_color(colors::NOTE_TEXT)
+        .child(cut_corner_box(colors::INSET, 5.).cover())
         .children(icon_element)
-        .child(text_element.flex_1().min_w(px(0.)))
+        .child(text_element.fill_width())
 }
 
 /// The Steam location link, centred under the card's button.
 fn locate_button(id: &'static str, words: &'static str, enabled: bool, backdrop: &Backdrop, cx: &mut Context<RbxApp>) -> impl IntoElement {
-    text_button(id, Some((icons::FOLDER, 15.)), words, enabled, backdrop, cx, |app, cx| app.choose_steam_executable(cx)).mt(px(17.)).mx_auto()
+    text_button(id, words)
+        .icon(icons::FOLDER, 15.)
+        .enabled(enabled, backdrop)
+        .on_click(cx, |app, cx| app.choose_steam_executable(cx))
+        .mt(px(17.))
+        .mx_auto()
 }
 
-fn restart_card(state: &AppState, width: f32, padding: f32, hovered: Option<&'static str>, cx: &mut Context<RbxApp>) -> impl IntoElement {
-    let backdrop = Backdrop::new(card_fill());
+fn restart_card(state: &AppState, width: f32, padding: f32, cx: &mut Context<RbxApp>) -> impl IntoElement {
+    let backdrop = Backdrop::new(CARD_FILL);
     let location = if state.has_steam_path() { "Change Steam location" } else { "Locate steam.exe" };
     card(width, padding, false, &backdrop)
-        .child(control_icon(icon(icons::RESTART, 32., well_ink(false)).into_any_element(), false))
+        .child(control_icon(icons::RESTART, 32., false))
         .children(heading_and_summary("Restart Steam", "Close Steam, then bring it right back for a fresh session."))
         .child(status_line(state.restart_icon(), state.restart_status_text()))
-        .child(button(
-            "restart",
-            &PRIMARY,
-            state.restart_button_label().unwrap_or_default(),
-            state.can_restart(),
-            hovered,
-            &backdrop,
-            cx,
-            |app, cx| app.restart_steam(false, cx),
-        ))
+        .child(
+            button("restart", &PRIMARY, state.restart_button_label().unwrap_or_default())
+                .enabled(state.can_restart(), &backdrop)
+                .on_click(cx, |app, cx| app.restart_steam(false, cx)),
+        )
         .child(locate_button("locate-restart", location, !state.is_busy(), &backdrop, cx))
 }
 
-fn network_card(state: &AppState, width: f32, padding: f32, hovered: Option<&'static str>, cx: &mut Context<RbxApp>) -> impl IntoElement {
+fn network_card(state: &AppState, width: f32, padding: f32, cx: &mut Context<RbxApp>) -> impl IntoElement {
     let paused = state.status.network_paused;
-    let backdrop = Backdrop::new(card_fill());
-    let glyph = if paused { icons::WIFI_OFF } else { icons::WIFI };
+    let backdrop = Backdrop::new(CARD_FILL);
     card(width, padding, paused, &backdrop)
-        .child(control_icon(icon(glyph, 26., well_ink(paused)).into_any_element(), paused))
+        .child(control_icon(if paused { icons::WIFI_OFF } else { icons::WIFI }, 26., paused))
         .children(heading_and_summary(state.network_heading(), "Pause incoming and outgoing traffic for Steam only."))
         .child(status_line(state.network_icon(), state.network_label()))
-        .child(button(
-            "network",
-            if paused { &AMBER } else { &PRIMARY },
-            state.network_button_label(),
-            state.can_toggle_network(),
-            hovered,
-            &backdrop,
-            cx,
-            |app, cx| app.toggle_network(cx),
-        ))
+        .child(
+            button("network", if paused { &AMBER } else { &PRIMARY }, state.network_button_label())
+                .enabled(state.can_toggle_network(), &backdrop)
+                .on_click(cx, |app, cx| app.toggle_network(cx)),
+        )
         .children((!state.has_steam_path()).then(|| locate_button("locate-network", "Locate steam.exe", !state.is_busy(), &backdrop, cx)))
 }

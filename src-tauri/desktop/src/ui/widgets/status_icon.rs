@@ -6,14 +6,14 @@ use crate::{
     model::views::StatusIcon,
     paint::{icon, rotated_icon, spinner},
 };
-use gpui::{prelude::*, AnyElement};
+use gpui::{prelude::*, AnyElement, Rgba};
 
 /// How long each block of [`chase`] stays lit.
 pub const CHASE_STEP_MS: u64 = 300;
 
 /// `pixel-spinner-chase`: each block lit for the first quarter of its 1.2s cycle, 0.3s apart.
 /// The caller keeps redrawing while it shows.
-pub fn chase(size: f32, ink: gpui::Hsla) -> AnyElement {
+pub fn chase(size: f32, ink: Rgba) -> AnyElement {
     let t = now_ms();
     let lit = |block: u64| if (t + CHASE_STEP_MS * block) % (4 * CHASE_STEP_MS) < CHASE_STEP_MS { 1. } else { 0.3 };
     spinner(size, ink, [lit(0), lit(1), lit(2), lit(3)]).into_any_element()
@@ -27,12 +27,12 @@ pub enum IconPlace {
 }
 
 impl StatusIcon {
-    pub fn color(self) -> u32 {
+    pub fn color(self) -> Rgba {
         match self {
-            Self::Running | Self::Connected => 0xbed79e,
-            Self::Restarting | Self::Connecting => 0xffd0bc,
-            Self::Offline => 0xffd294,
-            Self::Unknown => 0xefd0bd,
+            Self::Running | Self::Connected => colors::RECEIVE_FILL,
+            Self::Restarting | Self::Connecting => colors::ACCENT_SOFT,
+            Self::Offline => colors::AMBER,
+            Self::Unknown => color(0xefd0bd),
         }
     }
 
@@ -43,7 +43,7 @@ impl StatusIcon {
 
     /// The icon (`StatusIcon.tsx`). 13-grid Wi-Fi glyphs stay at their native size.
     pub fn element(self, place: IconPlace) -> AnyElement {
-        let ink = color(self.color());
+        let ink = self.color();
         let size = if place == IconPlace::Sidebar { 19. } else { 17. };
         let t = now_ms();
         match self {

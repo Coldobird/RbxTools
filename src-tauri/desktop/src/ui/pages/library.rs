@@ -1,7 +1,6 @@
 //! The Tool Library: a card per tool and a slot for the next one
 //! (`ToolLibraryPage.tsx`, `ToolCard.tsx`).
 
-use super::steamy::steam_mark;
 use crate::{
     app::RbxApp,
     design::{
@@ -10,51 +9,31 @@ use crate::{
         theme::*,
     },
     model::state::{AppState, Page},
-    paint::{icon, paragraph, raster, shadowed_icon, Fill, Glyph},
-    ui::widgets::{card_fill, card_panel, clickable, nudged, page_title, track_hover, IconPlace},
+    paint::{icon, paragraph, raster},
+    ui::{
+        hover::{is_hovered, track_hover},
+        tools::{Tool, TOOLS},
+        widgets::{card_panel, clickable, nudged, page_title, IconPlace, CARD_FILL},
+    },
 };
 use gpui::{div, prelude::*, px, AnyElement, BoxShadow, Context, ElementId};
 
 const GRID_GAP: f32 = 22.;
 const CARD_HEIGHT: f32 = 290.;
 
-pub fn page(state: &AppState, layout: Layout, hovered: Option<&'static str>, cx: &mut Context<RbxApp>) -> impl IntoElement {
+pub fn page(state: &AppState, layout: Layout, cx: &mut Context<RbxApp>) -> impl IntoElement {
     // Two columns rounded down to even widths, then one at 1000px.
     let columns = if layout.narrow() { 1 } else { 2 };
     let column = if layout.narrow() { layout.content_width() } else { half_column(layout.content_width(), GRID_GAP) };
-    let stacked = layout.compact();
-    let steamy = tool_card(
-        "card-steamy",
-        hovered,
-        cx,
-        Page::Steamy,
-        column,
-        stacked,
-        steam_mark().into_any_element(),
-        "Steamy Friends",
-        "Restart Steam or briefly pause its network connection.",
-        &[(icons::RESTART, "Restart Steam"), (icons::WIFI, "Network control")],
-        Some(art_status(state)),
-    );
-    let loadshare = tool_card(
-        "card-loadshare",
-        hovered,
-        cx,
-        Page::LoadShare,
-        column,
-        stacked,
-        shadowed_icon(icons::LOADSHARE, 60., color(colors::LOADSHARE_MARK), Some((4., 5., color(0x271418)))).into_any_element(),
-        "LoadShare",
-        "Share huge files with a group straight over IPv6. Everyone picks what to download.",
-        &[(icons::SHARE, "Share files")],
-        None,
-    );
+    let cards = TOOLS.map(|tool| {
+        let status = (tool.page == Page::Steamy).then(|| art_status(state));
+        tool_card(tool, column, layout.compact(), status, cx)
+    });
     div()
         .pt(px(8.))
         .child(
             div()
-                .flex()
-                .items_center()
+                .row()
                 .min_h(px(56.))
                 .mb(px(28.))
                 .child(page_title("Tool Library", layout)),
@@ -66,10 +45,9 @@ pub fn page(state: &AppState, layout: Layout, hovered: Option<&'static str>, cx:
                 // Exactly the even-width tracks: GPUI's tracks are `1fr`, which would share the odd pixel.
                 .w(px(columns as f32 * column + (columns - 1) as f32 * GRID_GAP))
                 .grid_cols(columns)
-                .grid_rows(3_u16.div_ceil(columns))
+                .grid_rows((TOOLS.len() as u16 + 1).div_ceil(columns))
                 .gap(px(GRID_GAP))
-                .child(steamy)
-                .child(loadshare)
+                .children(cards)
                 .child(empty_slot(column, layout.narrow())),
         )
 }
@@ -80,8 +58,7 @@ fn art_status(state: &AppState) -> AnyElement {
         .absolute()
         .left(px(16.))
         .bottom(px(15.))
-        .flex()
-        .items_center()
+        .row()
         .gap(px(7.))
         .text_color(color(0xe9a0a5))
         .children(state.tool_icon().map(|icon| icon.element(IconPlace::Status)))
@@ -89,36 +66,14 @@ fn art_status(state: &AppState) -> AnyElement {
         .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn tool_card(
-    id: &'static str,
-    hovered: Option<&'static str>,
-    cx: &mut Context<RbxApp>,
-    target: Page,
-    width: f32,
-    // At 760px the art sits above the copy (`.tool-card` in one column).
-    stacked: bool,
-    mark: AnyElement,
-    name: &'static str,
-    summary: &'static str,
-    tags: &[(Glyph, &'static str)],
-    status: Option<AnyElement>,
-) -> impl IntoElement {
-    let background = if hovered == Some(id) {
-        Fill::Solid(color(0x87414b))
-    } else {
-        card_fill()
-    };
-    let ink = color(colors::CARD_TEXT);
+/// A tool's `.tool-card`. At 760px, `stacked` sets the art above the copy.
+fn tool_card(tool: &'static Tool, width: f32, stacked: bool, status: Option<AnyElement>, cx: &mut Context<RbxApp>) -> impl IntoElement {
+    let id = ElementId::from(("card", tool.page as usize));
+    let background = if is_hovered(&id, cx) { color(0x87414b).into() } else { CARD_FILL };
+    let ink = colors::CARD_TEXT;
     let orbit = if stacked { 96. } else { 116. };
-    let card = card_panel(background, 0xce6971)
-    .div()
-    .id(ElementId::Name(id.into()))
-    .w(px(width))
-    .min_h(px(CARD_HEIGHT))
-    .flex()
-    .when(stacked, |card| card.flex_col());
-    let card = clickable(track_hover(card, id, cx), true, cx, move |app, cx| app.show_page(target, cx));
+    let card = card_panel(background, colors::CARD_BORDER).div().id(id).w(px(width)).min_h(px(CARD_HEIGHT)).flex().when(stacked, |card| card.flex_col());
+    let card = clickable(track_hover(card, cx), true, cx, |app, cx| app.show_page(tool.page, cx));
     card.child(
         // `.tool-art`: 42% of the card, its faint grid, and the mark in two orbits.
         div()
@@ -126,24 +81,19 @@ fn tool_card(
             .when(!stacked, |art| art.w(gpui::relative(0.42)).flex_shrink_0().border_r(px(1.)))
             // Grid rows share the card's spare height equally.
             .when(stacked, |art| art.flex_grow(1.).min_h(px(185.)).border_b(px(1.)))
-            .bg(color(0x512733))
-            .border_color(color(0xc56673))
+            .bg(colors::INSET)
+            .border_color(colors::FIELD_BORDER)
             .overflow_hidden()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(raster("art-grid", |w, h| image::RgbaImage::from_fn(w, h, |x, y| image::Rgba(art_grid(w, h, x, y)))).absolute().top_0().left_0().size_full())
+            .centered()
+            .child(raster("art-grid", |w, h| image::RgbaImage::from_fn(w, h, |x, y| image::Rgba(art_grid(w, h, x, y)))).cover())
             .child(
                 div()
                     .relative()
-                    .size(px(orbit))
-                    .flex_shrink_0()
+                    .square(orbit)
                     .rounded_full()
                     .border_1()
                     .border_color(color_alpha(0xff66703d))
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                    .centered()
                     .child(
                         div()
                             .absolute()
@@ -156,7 +106,7 @@ fn tool_card(
                             .border_dashed()
                             .border_color(color_alpha(0xff66702e)),
                     )
-                    .child(mark),
+                    .child(tool.mark.large(tool.card_shadow)),
             )
             .children(status),
     )
@@ -166,26 +116,23 @@ fn tool_card(
             .when(stacked, |copy| copy.flex_grow(1.))
             // A grid track: it keeps its share of the card, so long text wraps.
             .min_w(px(0.))
-            .flex()
-            .flex_col()
+            .column()
             .py(px(30.))
             .px(px(28.))
-            .child(text(div(), Type::CARD_TITLE).child(paragraph(name)))
-            .child(div().mt(px(10.)).max_w(px(238.)).text_color(ink).child(paragraph(summary)))
+            .child(text(div(), Type::CARD_TITLE).child(paragraph(tool.name)))
+            .child(div().mt(px(10.)).max_w(px(238.)).text_color(ink).child(paragraph(tool.summary)))
             .child(
                 div()
                     .mt(px(23.))
                     .pt(px(16.))
                     .border_t(px(1.))
                     .border_color(color(0x503038))
-                    .flex()
-                    .flex_col()
+                    .column()
                     .gap(px(10.))
                     .text_color(ink)
-                    .children(tags.iter().map(|&(glyph, label)| {
+                    .children(tool.tags.iter().map(|&(glyph, label)| {
                         div()
-                            .flex()
-                            .items_center()
+                            .row()
                             .gap(px(6.))
                             .child(icon(glyph, 13., ink))
                             // Long tags wrap beside their icon in narrow cards.
@@ -214,12 +161,11 @@ fn art_grid(w: u32, h: u32, x: u32, y: u32) -> [u8; 4] {
 
 /// The dashed "Room for more." slot.
 fn empty_slot(width: f32, narrow: bool) -> impl IntoElement {
-    let ink = color(colors::EMPTY_TEXT);
+    let ink = colors::EMPTY_TEXT;
     text(div(), Type::BODY)
         .w(px(width))
         .min_h(px(if narrow { 180. } else { CARD_HEIGHT }))
-        .flex()
-        .flex_col()
+        .column()
         .items_center()
         .justify_center()
         .p(px(36.))
@@ -228,7 +174,7 @@ fn empty_slot(width: f32, narrow: bool) -> impl IntoElement {
         .border_dashed()
         .border_color(color(0xa06368))
         // CSS blurs with a standard deviation of half the blur radius; GPUI takes the deviation.
-        .shadow(vec![BoxShadow::new(px(0.), px(14.), color_alpha(0x0709092e)).blur_radius(px(38. / 2.))])
+        .shadow(vec![BoxShadow::new(px(0.), px(14.), color_alpha(0x0709092e).into()).blur_radius(px(38. / 2.))])
         .text_center()
         .text_color(ink)
         .child(
@@ -237,9 +183,7 @@ fn empty_slot(width: f32, narrow: bool) -> impl IntoElement {
                 .border_1()
                 .border_dashed()
                 .border_color(color(0x566156))
-                .flex()
-                .items_center()
-                .justify_center()
+                .centered()
                 .child(icon(icons::PLUS, 24., ink)),
         )
         .child(text(div(), Type::CARD_TITLE).mt(px(18.)).child(paragraph("Room for more.")))

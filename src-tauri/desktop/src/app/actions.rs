@@ -23,28 +23,21 @@ use std::time::Duration;
 /// Each step of a simulated action.
 const STEP: Duration = Duration::from_millis(650);
 
+/// What the app shows as a simulated action goes on.
+type Step = fn(&mut RbxApp, &mut Context<RbxApp>);
+
 impl RbxApp {
     pub fn restart_steam(&mut self, force: bool, cx: &mut Context<Self>) {
-        if !self.state.running.can_start(Action::Restart) {
-            return;
-        }
-        self.background.restart_generation += 1;
-        self.background.loaded_timeout = None;
-        self.state.modal = None;
-        self.state.restart_phase = Some(RestartPhase::Restarting);
-        let simulated = self.state.test_view;
-        self.run(Action::Restart, cx, async move |this, cx| {
-            if simulated {
-                cx.background_executor().timer(STEP).await;
-                this.update(cx, |app, _| app.loading_ui())?;
-                cx.background_executor().timer(STEP).await;
-                return Ok(this.update(cx, |app, _| {
-                    let status = &mut app.state.status;
-                    (status.steam_running, status.steam_online, status.connection_stale) = (true, Some(!status.network_paused), false);
-                    // The test view keeps "Loaded" on screen for inspection.
-                    app.state.restart_phase = Some(RestartPhase::Loaded);
-                })?);
-            }
+        let simulated: [Step; 2] = [
+            |app, _| app.loading_ui(),
+            |app, _| {
+                let status = &mut app.state.status;
+                (status.steam_running, status.steam_online, status.connection_stale) = (true, Some(!status.network_paused), false);
+                // The test view keeps "Loaded" on screen for inspection.
+                app.state.restart_phase = Some(RestartPhase::Loaded);
+            },
+        ];
+        let started = self.run(Action::Restart, simulated, cx, async move |this, cx| {
             this.update(cx, |app, _| (app.state.status.steam_online, app.state.status.connection_stale) = (None, false))?;
             let (loading_ui, loaded_ui) = futures::channel::oneshot::channel();
             let progress = cx.spawn({
@@ -79,6 +72,12 @@ impl RbxApp {
             this.update(cx, |app, _| app.state.status = app.state.status.merge_restart_result(&next))?;
             Ok(())
         });
+        if started {
+            self.background.restart_generation += 1;
+            self.background.loaded_timeout = None;
+            self.state.modal = None;
+            self.state.restart_phase = Some(RestartPhase::Restarting);
+        }
     }
 
     /// Pauses Steam's network, or resumes it.
@@ -86,15 +85,12 @@ impl RbxApp {
         let pause = !self.state.status.network_paused;
         let generation = self.background.restart_generation;
         let resumed_at = (!pause).then(now_ms);
-        let simulated = self.state.test_view;
-        self.run(Action::Network, cx, async move |this, cx| {
-            if simulated {
-                cx.background_executor().timer(STEP).await;
-                return Ok(this.update(cx, |app, _| {
-                    let status = &mut app.state.status;
-                    (status.network_paused, status.steam_online, status.connection_stale) = (pause, Some(!pause && status.steam_running), false);
-                })?);
-            }
+        let simulated: [Step; 1] = [|app, _| {
+            let status = &mut app.state.status;
+            status.network_paused = !status.network_paused;
+            (status.steam_online, status.connection_stale) = (Some(!status.network_paused && status.steam_running), false);
+        }];
+        self.run(Action::Network, simulated, cx, async move |this, cx| {
             let service = steam(cx);
             let next = blocking(cx, move || service.set_network_paused(pause)).await?;
             this.update(cx, |app, _| {
@@ -106,13 +102,9 @@ impl RbxApp {
     }
 
     pub fn choose_steam_executable(&mut self, cx: &mut Context<Self>) {
-        let simulated = self.state.test_view;
         let owner = self.hwnd;
-        self.run(Action::Path, cx, async move |this, cx| {
-            if simulated {
-                cx.background_executor().timer(STEP).await;
-                return Ok(this.update(cx, |app, _| app.state.status.steam_path = Some(fixtures::STEAM_PATH.into()))?);
-            }
+        let simulated: [Step; 1] = [|app, _| app.state.status.steam_path = Some(fixtures::STEAM_PATH.into())];
+        self.run(Action::Path, simulated, cx, async move |this, cx| {
             let Some(path) = blocking(cx, move || Ok(file_dialog::locate_steam(owner))).await? else {
                 return Ok(());
             };
@@ -124,14 +116,8 @@ impl RbxApp {
     }
 
     pub fn check_for_update(&mut self, cx: &mut Context<Self>) {
-        let simulated = self.state.test_view;
-        self.run(Action::CheckUpdate, cx, async move |this, cx| -> Result<(), ActionError> {
-            if simulated {
-                cx.background_executor().timer(STEP).await;
-                return Ok(this.update(cx, |app, cx| {
-                    app.set_update(|update| *update = UpdateState { available: Some(fixtures::UPDATE_VERSION.into()), ..UpdateState::default() }, cx)
-                })?);
-            }
+        let simulated: [Step; 1] = [|app, _| app.state.update = UpdateState { available: Some(fixtures::UPDATE_VERSION.into()), ..UpdateState::default() }];
+        self.run(Action::CheckUpdate, simulated, cx, async move |this, cx| {
             let found = blocking(cx, UpdateCheck::run).await;
             Ok(this.update(cx, |app, cx| match found {
                 Ok(check) => {
@@ -141,7 +127,7 @@ impl RbxApp {
                     Ok(())
                 }
                 Err(error) => {
-                    app.set_update(|update| update.error = Some(error.message().into()), cx);
+                    app.update_failed(&error, cx);
                     Err(error)
                 }
             })??)
@@ -149,18 +135,13 @@ impl RbxApp {
     }
 
     pub fn install_update(&mut self, cx: &mut Context<Self>) {
-        let simulated = self.state.test_view;
-        self.run(Action::InstallUpdate, cx, async move |this, cx| -> Result<(), ActionError> {
-            this.update(cx, |app, cx| app.set_update(|update| (update.error, update.feedback) = (None, None), cx))?;
-            if simulated {
-                cx.background_executor().timer(STEP).await;
-                return Ok(this.update(cx, |app, cx| {
-                    app.set_update(|update| update.feedback = Some("Preview update complete. No files were changed.".into()), cx);
-                    if app.state.modal == Some(Modal::Update) {
-                        app.close_modal(cx);
-                    }
-                })?);
+        let simulated: [Step; 1] = [|app, cx| {
+            app.state.update.feedback = Some("Preview update complete. No files were changed.".into());
+            if app.state.modal == Some(Modal::Update) {
+                app.close_modal(cx);
             }
+        }];
+        let started = self.run(Action::InstallUpdate, simulated, cx, async move |this, cx| {
             let service = steam(cx);
             match blocking(cx, move || service.install_update()).await {
                 // The update helper replaces this executable once the app exits.
@@ -169,11 +150,14 @@ impl RbxApp {
                     Ok(())
                 }
                 Err(error) => {
-                    this.update(cx, |app, cx| app.set_update(|update| update.error = Some(error.message().into()), cx))?;
+                    this.update(cx, |app, cx| app.update_failed(&error, cx))?;
                     Err(error.into())
                 }
             }
         });
+        if started {
+            self.set_update(|update| (update.error, update.feedback) = (None, None), cx);
+        }
     }
 
     /// The Settings update button: installs a found update, or looks for one.
@@ -186,22 +170,25 @@ impl RbxApp {
     }
 
     /// Runs an action if the running ones allow it, and reports its failure.
-    fn run(
+    /// The test view plays the `simulated` steps instead of the real `work`.
+    fn run<const STEPS: usize>(
         &mut self,
         action: Action,
+        simulated: [Step; STEPS],
         cx: &mut Context<Self>,
         work: impl AsyncFnOnce(WeakEntity<Self>, &mut AsyncApp) -> Result<(), ActionError> + 'static,
-    ) {
+    ) -> bool {
         if !self.state.running.can_start(action) {
-            return;
+            return false;
         }
+        let test_view = self.state.test_view;
         self.background.status_generation += 1;
         self.show_error(None, cx);
         self.state.running = self.state.running.with(action);
         self.state.notice = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = work(this.clone(), cx).await;
+            let result = if test_view { simulate(&this, simulated, cx).await } else { work(this.clone(), cx).await };
             let _ = this.update(cx, |app, cx| {
                 if let Err(ActionError::Failed(error)) = result {
                     app.report_failure(action, error, cx);
@@ -212,6 +199,7 @@ impl RbxApp {
             });
         })
         .detach();
+        true
     }
 
     fn report_failure(&mut self, action: Action, error: Error, cx: &mut Context<Self>) {
@@ -236,6 +224,17 @@ impl RbxApp {
             self.state.restart_phase = Some(RestartPhase::LoadingUi);
         }
     }
+}
+
+async fn simulate(this: &WeakEntity<RbxApp>, steps: impl IntoIterator<Item = Step>, cx: &mut AsyncApp) -> Result<(), ActionError> {
+    for step in steps {
+        cx.background_executor().timer(STEP).await;
+        this.update(cx, |app, cx| {
+            step(app, cx);
+            cx.notify();
+        })?;
+    }
+    Ok(())
 }
 
 /// Why an action stopped early: the backend failed, or the window went away.

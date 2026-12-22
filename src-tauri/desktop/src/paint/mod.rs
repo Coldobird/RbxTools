@@ -16,6 +16,13 @@ pub mod rects;
 
 pub use glyph::Glyph;
 pub use icon::{current_icon, icon, label_icon, rotated_icon, shadowed_icon, spinner};
-pub use panel::{shadow, Fill, Panel, Shadow, Veil};
+pub use panel::{shadow, Fill, Panel, Shadow, Shadows, Veil};
 pub use paragraph::{label, paragraph, path};
 pub use pixels::{bitmap, cut_corner_box, raster};
+
+use gpui::{canvas, Bounds, Canvas, Pixels, Window};
+
+/// An element that only draws, in the box its styles give it.
+pub fn painted(draw: impl FnOnce(Bounds<Pixels>, &mut Window) + 'static) -> Canvas<()> {
+    canvas(|_, _, _| {}, move |bounds, _, window, _| draw(bounds, window))
+}

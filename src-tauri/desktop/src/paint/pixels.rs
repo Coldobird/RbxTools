@@ -1,6 +1,7 @@
 //! Drawing on whole device pixels: sampled shapes, bitmaps and rasters.
 
-use gpui::{canvas, fill, point, px, size, Bounds, Corners, Hsla, IntoElement, Pixels, RenderImage, Styled, Window};
+use super::{painted, rects::offset, Shadow};
+use gpui::{fill, point, px, size, Bounds, Canvas, Corners, Hsla, IntoElement, Pixels, RenderImage, Rgba, Styled, Window};
 use image::RgbaImage;
 use std::{
     cell::RefCell,
@@ -10,30 +11,113 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+/// A layout box rounded to device pixels as Chromium's `PixelSnappedIntRect`:
+/// each edge to the nearest pixel.
+#[derive(Clone, Copy)]
+pub struct Snapped {
+    left: i32,
+    top: i32,
+    pub width: i32,
+    pub height: i32,
+    pub scale: f32,
+}
+
+/// Horizontal runs of equal colour in a box: x, y, length and colour, in device pixels.
+type Runs = Rc<Vec<(i32, i32, i32, Hsla)>>;
+
+thread_local! {
+    /// Runs per `Snapped::fill` key and box size, so each shape is sampled once, not every frame.
+    static RUNS: RefCell<HashMap<u64, Runs>> = RefCell::default();
+}
+
+impl Snapped {
+    pub fn new(bounds: Bounds<Pixels>, window: &Window) -> Self {
+        let scale = window.scale_factor();
+        let snap = |edge: Pixels| (f32::from(edge) * scale).round() as i32;
+        let (left, top) = (snap(bounds.left()), snap(bounds.top()));
+        Self { left, top, width: (snap(bounds.right()) - left).max(1), height: (snap(bounds.bottom()) - top).max(1), scale }
+    }
+
+    /// Part of the box in layout units, from device pixels relative to it.
+    fn part(&self, x: i32, y: i32, width: i32, height: i32) -> Bounds<Pixels> {
+        let at = |v: i32| px(v as f32 / self.scale);
+        Bounds { origin: point(at(self.left + x), at(self.top + y)), size: size(at(width), at(height)) }
+    }
+
+    fn whole(&self) -> Bounds<Pixels> {
+        self.part(0, 0, self.width, self.height)
+    }
+
+    /// Fills each horizontal run of equal colour as one quad.
+    /// `key` names everything `color_at` reads besides the pixel and the box
+    /// size; the runs are cached under it.
+    pub fn fill(self, window: &mut Window, key: impl Hash, color_at: impl Fn(i32, i32) -> Option<Hsla>) {
+        // Boxes scrolled out of view paint nothing.
+        if !window.content_mask().bounds.intersects(&self.whole()) {
+            return;
+        }
+        let mut hasher = DefaultHasher::new();
+        (key, self.width, self.height).hash(&mut hasher);
+        let runs = RUNS.with_borrow_mut(|cache| {
+            // Shapes are few; a long-running app that saw many sizes just starts over.
+            if cache.len() > 1024 {
+                cache.clear();
+            }
+            cache.entry(hasher.finish()).or_insert_with(|| Rc::new(self.runs(color_at))).clone()
+        });
+        for &(x, y, length, color) in runs.iter() {
+            window.paint_quad(fill(self.part(x, y, length, 1), color));
+        }
+    }
+
+    fn runs(&self, color_at: impl Fn(i32, i32) -> Option<Hsla>) -> Vec<(i32, i32, i32, Hsla)> {
+        let mut runs: Vec<(i32, i32, i32, Hsla)> = Vec::new();
+        for y in 0..self.height {
+            for x in 0..self.width {
+                let Some(color) = color_at(x, y) else { continue };
+                match runs.last_mut() {
+                    Some((start, row, length, last)) if (*row, *start + *length, *last) == (y, x, color) => *length += 1,
+                    _ => runs.push((x, y, 1, color)),
+                }
+            }
+        }
+        runs
+    }
+}
+
+/// A colour's bits, for cache keys.
+pub fn bits(color: Hsla) -> [u32; 4] {
+    [color.h, color.s, color.l, color.a].map(f32::to_bits)
+}
+
+/// Direct3D's standard 4x MSAA sample positions, in 1/16 pixel from the centre.
+/// Chromium rasterizes `crispEdges` SVG with GPU MSAA through ANGLE, so a
+/// glyph scaled by a non-integer factor gets these partly covered edge pixels.
+const MSAA_4X: [(f32, f32); 4] = [(-2., -6.), (6., -2.), (-6., 2.), (2., 6.)];
+
+/// `color` at the share of a pixel's MSAA samples that `inside` accepts.
+pub fn covered(color: Hsla, x: i32, y: i32, inside: impl Fn(f32, f32) -> bool) -> Option<Hsla> {
+    let hits = MSAA_4X.iter().filter(|(dx, dy)| inside(x as f32 + 0.5 + dx / 16., y as f32 + 0.5 + dy / 16.)).count();
+    (hits > 0).then(|| color.opacity(hits as f32 / 4.))
+}
+
 /// A solid box with `clip-path` corners cut at 45 degrees by `cut` pixels;
 /// edge pixels the cut crosses are covered by the share of their area inside.
-pub fn cut_corner_box(color: Hsla, cut: f32) -> gpui::Canvas<()> {
-    canvas(|_, _, _| {}, move |bounds, _, window, _| {
-        let (device, scale) = snapped(bounds, window);
-        let (w, h) = (device.size.width, device.size.height);
-        let cut = (cut * scale).round() as i32;
-        let coverage = |x: i32, y: i32| {
+pub fn cut_corner_box(color: Rgba, cut: f32) -> Canvas<()> {
+    let color = Hsla::from(color);
+    painted(move |bounds, window| {
+        let area = Snapped::new(bounds, window);
+        let cut = (cut * area.scale).round() as i32;
+        area.fill(window, ("cut", bits(color), cut), |x, y| {
             // Distance into the box along the cut's normal, from the nearest corner.
-            let (cx, cy) = (x.min(w - 1 - x), y.min(h - 1 - y));
-            let d = (cx + cy + 2 - cut) as f32;
-            if d <= 0. {
-                0.
-            } else if d >= 2. {
-                1.
-            } else if d <= 1. {
-                d * d / 2.
-            } else {
-                1. - (2. - d) * (2. - d) / 2.
-            }
-        };
-        paint_runs(window, device, scale, ("cut", bits(color), cut), |x, y| {
-            let a = coverage(x, y);
-            (a > 0.).then_some(Hsla { a: color.a * a, ..color })
+            let (cx, cy) = (x.min(area.width - 1 - x), y.min(area.height - 1 - y));
+            let coverage = match (cx + cy + 2 - cut) as f32 {
+                d if d <= 0. => return None,
+                d if d <= 1. => d * d / 2.,
+                d if d < 2. => 1. - (2. - d) * (2. - d) / 2.,
+                _ => 1.,
+            };
+            Some(color.opacity(coverage))
         });
     })
 }
@@ -41,36 +125,20 @@ pub fn cut_corner_box(color: Hsla, cut: f32) -> gpui::Canvas<()> {
 /// An element showing a bitmap scaled with nearest-neighbour sampling.
 /// `tint` replaces every pixel's colour, keeping its alpha; `shadow` adds a
 /// CSS `drop-shadow(dx dy 0 color)` beneath.
-pub fn bitmap(
-    image: &'static RgbaImage,
-    width: f32,
-    height: f32,
-    tint: Option<Hsla>,
-    shadow: Option<(f32, f32, Hsla)>,
-) -> impl IntoElement {
-    canvas(|_, _, _| {}, move |bounds, _, window, _| {
-        let sample = |device: Bounds<i32>, x: i32, y: i32| {
-            let sx = ((x as f32 + 0.5) * image.width() as f32 / device.size.width as f32) as u32;
-            let sy = ((y as f32 + 0.5) * image.height() as f32 / device.size.height as f32) as u32;
-            image.get_pixel(sx.min(image.width() - 1), sy.min(image.height() - 1)).0
-        };
-        let with_alpha = |color: Hsla, alpha: u8| Hsla { a: color.a * alpha as f32 / 255., ..color };
-        if let Some((dx, dy, color)) = shadow {
-            let moved = Bounds { origin: bounds.origin + point(px(dx), px(dy)), size: bounds.size };
-            let (device, scale) = snapped(moved, window);
-            paint_runs(window, device, scale, ("bitmap-shadow", image.as_ptr() as usize, bits(color)), |x, y| {
-                let [.., a] = sample(device, x, y);
-                (a > 0).then(|| with_alpha(color, a))
+pub fn bitmap(image: &'static RgbaImage, width: f32, height: f32, tint: Option<Rgba>, shadow: Option<Shadow>) -> impl IntoElement {
+    painted(move |bounds, window| {
+        let mut layer = |bounds, tint: Option<Hsla>| {
+            let area = Snapped::new(bounds, window);
+            let nearest = |at: i32, length: i32, source: u32| (((at as f32 + 0.5) * source as f32 / length as f32) as u32).min(source - 1);
+            area.fill(window, ("bitmap", image.as_ptr() as usize, tint.map(bits)), |x, y| {
+                let [r, g, b, a] = image.get_pixel(nearest(x, area.width, image.width()), nearest(y, area.height, image.height())).0.map(|c| c as f32 / 255.);
+                (a > 0.).then(|| tint.map_or_else(|| Rgba { r, g, b, a }.into(), |tint| tint.opacity(a)))
             });
+        };
+        if let Some(shadow) = shadow {
+            layer(offset(bounds, shadow.dx, shadow.dy), Some(shadow.color.into()));
         }
-        let (device, scale) = snapped(bounds, window);
-        paint_runs(window, device, scale, ("bitmap", image.as_ptr() as usize, tint.map(bits)), |x, y| {
-            let [r, g, b, a] = sample(device, x, y);
-            (a > 0).then(|| match tint {
-                Some(tint) => with_alpha(tint, a),
-                None => gpui::Rgba { r: r as f32 / 255., g: g as f32 / 255., b: b as f32 / 255., a: a as f32 / 255. }.into(),
-            })
-        });
+        layer(bounds, tint.map(Hsla::from));
     })
     .w(px(width))
     .h(px(height))
@@ -80,10 +148,10 @@ pub fn bitmap(
 /// An element painted from an image drawn at device resolution, 1:1 so no
 /// texture filtering blurs it. `render(w, h)` gives the straight RGBA image
 /// for a w x h box; images are cached per size.
-pub fn raster(key: &'static str, render: fn(u32, u32) -> RgbaImage) -> gpui::Canvas<()> {
-    canvas(|_, _, _| {}, move |bounds, _, window, _| {
-        let (device, scale) = snapped(bounds, window);
-        let (w, h) = (device.size.width as u32, device.size.height as u32);
+pub fn raster(key: &'static str, render: fn(u32, u32) -> RgbaImage) -> Canvas<()> {
+    painted(move |bounds, window| {
+        let area = Snapped::new(bounds, window);
+        let (w, h) = (area.width as u32, area.height as u32);
         let image = {
             // The latest size per key; a resize replaces it.
             type Sized = (u32, u32, Arc<RenderImage>);
@@ -101,92 +169,6 @@ pub fn raster(key: &'static str, render: fn(u32, u32) -> RgbaImage) -> gpui::Can
                 }
             }
         };
-        let at = |v: i32| px(v as f32 / scale);
-        let logical = Bounds {
-            origin: point(at(device.origin.x), at(device.origin.y)),
-            size: size(at(device.size.width), at(device.size.height)),
-        };
-        let _ = window.paint_image(logical, logical, Corners::default(), image, 0, false);
+        let _ = window.paint_image(area.whole(), area.whole(), Corners::default(), image, 0, false);
     })
-}
-
-/// Direct3D's standard 4x MSAA sample positions, in 1/16 pixel from the centre.
-/// Chromium rasterizes `crispEdges` SVG with GPU MSAA through ANGLE, so a
-/// glyph scaled by a non-integer factor gets these partly covered edge pixels.
-pub const MSAA_4X: [(f32, f32); 4] = [(-2., -6.), (6., -2.), (-6., 2.), (2., 6.)];
-
-/// `color` at the share of a pixel's MSAA samples that `inside` accepts.
-pub fn covered(color: Hsla, x: i32, y: i32, inside: impl Fn(f32, f32) -> bool) -> Option<Hsla> {
-    let hits = MSAA_4X.iter().filter(|(dx, dy)| inside(x as f32 + 0.5 + dx / 16., y as f32 + 0.5 + dy / 16.)).count();
-    (hits > 0).then(|| Hsla { a: color.a * hits as f32 / 4., ..color })
-}
-
-/// Rounds a layout box to device pixels as Chromium's `PixelSnappedIntRect`:
-/// each edge to the nearest pixel.
-pub fn snapped(bounds: Bounds<Pixels>, window: &Window) -> (Bounds<i32>, f32) {
-    let scale = window.scale_factor();
-    let left = (f32::from(bounds.origin.x) * scale).round() as i32;
-    let top = (f32::from(bounds.origin.y) * scale).round() as i32;
-    let right = (f32::from(bounds.origin.x + bounds.size.width) * scale).round() as i32;
-    let bottom = (f32::from(bounds.origin.y + bounds.size.height) * scale).round() as i32;
-    (Bounds { origin: point(left, top), size: size((right - left).max(1), (bottom - top).max(1)) }, scale)
-}
-
-/// A colour's bits, for cache keys.
-pub fn bits(color: Hsla) -> [u32; 4] {
-    [color.h, color.s, color.l, color.a].map(f32::to_bits)
-}
-
-/// Horizontal runs of equal colour in a box: x, y, length and colour, in device pixels.
-pub type Runs = Rc<Vec<(i32, i32, i32, Hsla)>>;
-
-thread_local! {
-    /// Runs per `paint_runs` key and box size, so each shape is sampled once, not every frame.
-    static RUNS: RefCell<HashMap<u64, Runs>> = RefCell::default();
-}
-
-/// Fills each horizontal run of equal colour as one quad, in device pixels.
-/// `key` names everything `color_at` reads besides the pixel and the box
-/// size; the runs are cached under it.
-pub fn paint_runs(window: &mut Window, device: Bounds<i32>, scale: f32, key: impl Hash, color_at: impl Fn(i32, i32) -> Option<Hsla>) {
-    let at = |v: i32| px(v as f32 / scale);
-    let logical = Bounds { origin: point(at(device.origin.x), at(device.origin.y)), size: size(at(device.size.width), at(device.size.height)) };
-    // Boxes scrolled out of view paint nothing.
-    if !window.content_mask().bounds.intersects(&logical) {
-        return;
-    }
-    let mut hasher = DefaultHasher::new();
-    (key, device.size.width, device.size.height).hash(&mut hasher);
-    let runs = RUNS.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        // Shapes are few; a long-running app that saw many sizes just starts over.
-        if cache.len() > 1024 {
-            cache.clear();
-        }
-        cache
-            .entry(hasher.finish())
-            .or_insert_with(|| {
-                let mut runs = Vec::new();
-                for y in 0..device.size.height {
-                    let mut run: Option<(i32, Hsla)> = None;
-                    for x in 0..=device.size.width {
-                        let color = if x < device.size.width { color_at(x, y) } else { None };
-                        if run.map(|(_, c)| Some(c)) != Some(color) {
-                            if let Some((start, c)) = run {
-                                runs.push((start, y, x - start, c));
-                            }
-                            run = color.map(|c| (x, c));
-                        }
-                    }
-                }
-                Rc::new(runs)
-            })
-            .clone()
-    });
-    for &(x, y, len, color) in runs.iter() {
-        window.paint_quad(fill(
-            Bounds { origin: point(at(device.origin.x + x), at(device.origin.y + y)), size: size(at(len), at(1)) },
-            color,
-        ));
-    }
 }

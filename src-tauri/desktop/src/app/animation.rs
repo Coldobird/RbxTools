@@ -12,14 +12,7 @@ impl RbxApp {
             return;
         }
         let wait = Duration::from_millis(due.saturating_sub(now_ms()));
-        let task = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
-            let _ = this.update(cx, |app, cx| {
-                app.redraw = None;
-                cx.notify();
-            });
-        });
-        self.redraw = Some((due, task));
+        self.redraw = Some((due, self.after(wait, cx, |app, _| app.redraw = None)));
     }
 
     /// The sidebar icon's opacity: running and connected fade out over the

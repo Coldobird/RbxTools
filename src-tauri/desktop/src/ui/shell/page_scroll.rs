@@ -4,8 +4,11 @@
 //! under the pointer and while dragged. Arrow clicks scroll 40px, track
 //! clicks a page (87.5% of the window), and drags follow the pointer.
 
-use crate::design::{layout::SCROLLBAR_GUTTER, theme::color};
-use gpui::{canvas, fill, point, px, size, Bounds, DispatchPhase, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, Styled, Window};
+use crate::{
+    design::{layout::SCROLLBAR_GUTTER, theme::color},
+    paint::painted,
+};
+use gpui::{fill, point, px, size, Bounds, DispatchPhase, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, ScrollHandle, Styled, Window};
 use std::{cell::Cell, rc::Rc};
 
 const BUTTON: f32 = 18.;
@@ -14,9 +17,9 @@ const THUMB: f32 = 9.;
 const INSET: f32 = 3.;
 const LINE_STEP: f32 = 40.;
 const PAGE_STEP: f32 = 0.875;
-const TRACK: u32 = 0x2c2c2c;
-const INK: u32 = 0x9f9f9f;
-const INK_HOT: u32 = 0xd1d1d1;
+const TRACK: Rgba = color(0x2c2c2c);
+const INK: Rgba = color(0x9f9f9f);
+const INK_HOT: Rgba = color(0xd1d1d1);
 
 /// The up arrow's coverage, 9 wide from row 6; the down arrow mirrors it
 /// from 12px above the bottom.
@@ -48,7 +51,7 @@ impl PageScroll {
     pub fn scrollbar(&self) -> impl IntoElement {
         let handle = self.handle.clone();
         let drag = self.drag.clone();
-        canvas(|_, _, _| {}, move |bounds, _, window, _| paint(bounds, &handle, &drag, window)).absolute().top_0().right_0().bottom_0().w(px(SCROLLBAR_GUTTER))
+        painted(move |bounds, window| paint(bounds, &handle, &drag, window)).absolute().top_0().right_0().bottom_0().w(px(SCROLLBAR_GUTTER))
     }
 }
 
@@ -72,11 +75,11 @@ fn paint(bounds: Bounds<Pixels>, handle: &ScrollHandle, drag: &Rc<Cell<Option<(f
     let on_thumb = move |(x, y): (f32, f32)| (0. ..SCROLLBAR_GUTTER).contains(&x) && (top..top + length).contains(&y);
     let hot = drag.get().is_some() || on_thumb(local(window.mouse_position()));
 
-    window.paint_quad(fill(bounds, color(TRACK)));
-    let dot = |window: &mut Window, x: usize, y: f32, coverage: f32, ink: u32| {
+    window.paint_quad(fill(bounds, TRACK));
+    let dot = |window: &mut Window, x: usize, y: f32, coverage: f32, ink: Rgba| {
         if coverage > 0. {
             let origin = point(bounds.left() + px(INSET + x as f32), bounds.top() + px(y));
-            window.paint_quad(fill(Bounds::new(origin, size(px(1.), px(1.))), color(ink).opacity(coverage)));
+            window.paint_quad(fill(Bounds::new(origin, size(px(1.), px(1.))), ink.opacity(coverage)));
         }
     };
     for (row, coverage) in ARROW.iter().enumerate() {
@@ -94,7 +97,7 @@ fn paint(bounds: Bounds<Pixels>, handle: &ScrollHandle, drag: &Rc<Cell<Option<(f
         }
     }
     let body = Bounds::new(point(bounds.left() + px(INSET), bounds.top() + px(top + caps)), size(px(THUMB), px(length - 2. * caps)));
-    window.paint_quad(fill(body, color(ink)));
+    window.paint_quad(fill(body, ink));
 
     let scroll_to = move |handle: &ScrollHandle, y: f32| {
         handle.set_offset(point(px(0.), px(-y.clamp(0., max))));

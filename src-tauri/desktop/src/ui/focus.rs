@@ -4,8 +4,11 @@
 //! and is recorded in render order within its region. Tab walks the regions in
 //! the web page's DOM order; an open dialog keeps Tab inside it (`ModalFrame.tsx`).
 
-use crate::design::theme::color;
-use gpui::{canvas, prelude::*, px, App, Bounds, Div, ElementId, FocusHandle, Global, Stateful, Window};
+use crate::{
+    design::theme::{colors, Arrange},
+    paint::painted,
+};
+use gpui::{prelude::*, px, App, Bounds, Div, ElementId, FocusHandle, Global, Rgba, Stateful, Window};
 use std::collections::HashMap;
 
 /// Where a control sits, in the web page's DOM order.
@@ -20,7 +23,7 @@ pub enum Region {
 
 const ORDER: [Region; 4] = [Region::Panel, Region::Sidebar, Region::Page, Region::Toasts];
 /// `button:focus-visible { outline: 2px solid var(--accent) }`.
-const RING: u32 = 0xed7b80;
+const RING: Rgba = colors::ACCENT;
 
 #[derive(Default)]
 pub struct Focusables {
@@ -72,7 +75,7 @@ pub fn focusable_underlined(element: Stateful<Div>, cx: &mut App) -> Stateful<Di
     with_indicator(element, cx, |ring, bounds, window| {
         if ring.is_focused(window) && window.last_input_was_keyboard() {
             let bar = Bounds::new(gpui::point(bounds.left() + px(6.), bounds.bottom() - px(3.)), gpui::size(bounds.size.width - px(12.), px(2.)));
-            window.paint_quad(gpui::fill(bar, color(RING)));
+            window.paint_quad(gpui::fill(bar, RING));
         }
     })
 }
@@ -85,7 +88,7 @@ fn with_indicator(element: Stateful<Div>, cx: &mut App, paint: fn(&FocusHandle, 
     let ring = handle.clone();
     element
         .track_focus(&handle)
-        .child(canvas(|_, _, _| {}, move |bounds, _, window, _| paint(&ring, bounds, window)).absolute().top_0().left_0().size_full())
+        .child(painted(move |bounds, window| paint(&ring, bounds, window)).cover())
 }
 
 /// The outline: 2px outside the border box, above the control's own shadows.
@@ -94,7 +97,7 @@ fn paint_ring(handle: &FocusHandle, bounds: Bounds<gpui::Pixels>, window: &mut W
         return;
     }
     let outer = bounds.dilate(px(2.));
-    window.paint_quad(gpui::outline(outer, color(RING), gpui::BorderStyle::Solid).border_widths(px(2.)));
+    window.paint_quad(gpui::outline(outer, RING, gpui::BorderStyle::Solid).border_widths(px(2.)));
 }
 
 /// The controls Tab cycles through now: the dialog's while one is open.
@@ -137,14 +140,14 @@ pub struct DialogFocus {
 }
 
 impl DialogFocus {
-    pub fn update(&mut self, open: bool, close_id: &str, window: &mut Window, cx: &mut App) {
+    pub fn update(&mut self, open: bool, close_id: &'static str, window: &mut Window, cx: &mut App) {
         if open == self.open {
             return;
         }
         self.open = open;
         if open {
             self.previous = window.focused(cx);
-            let close = handle(&ElementId::Name(close_id.to_owned().into()), cx);
+            let close = handle(&close_id.into(), cx);
             window.focus(&close, cx);
         } else if let Some(previous) = self.previous.take() {
             window.focus(&previous, cx);

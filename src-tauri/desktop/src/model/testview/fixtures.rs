@@ -20,6 +20,24 @@ pub enum SteamState {
     Missing,
 }
 
+impl SteamState {
+    /// The simulated state that matches `status`.
+    pub fn of(status: &SteamStatus) -> Self {
+        match status {
+            status if status.steam_path.is_none() => Self::Missing,
+            status if !status.steam_running => Self::Stopped,
+            status if status.network_paused => Self::Paused,
+            status => match (status.steam_online, status.connection_stale) {
+                (None, _) => Self::Connecting,
+                (Some(true), false) => Self::Online,
+                (Some(true), true) => Self::OnlineLastConfirmed,
+                (Some(false), false) => Self::Offline,
+                (Some(false), true) => Self::OfflineLastConfirmed,
+            },
+        }
+    }
+}
+
 /// A Steam reading that looks like `state`.
 pub fn steam_status(state: SteamState) -> SteamStatus {
     use SteamState::*;

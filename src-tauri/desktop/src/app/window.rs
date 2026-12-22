@@ -1,11 +1,10 @@
 //! Opening the window: services, fonts, key bindings and the first view.
 
-use super::{live::Background, screenshot, Dismiss, FocusNext, FocusPrevious, RbxApp, Services, ToggleTestView, WINDOW_TITLE};
+use super::{screenshot, Dismiss, FocusNext, FocusPrevious, RbxApp, Services, ToggleTestView, WINDOW_TITLE};
 use crate::{
     design::assets,
-    model::state::AppState,
-    platform::{paths, window::window_handle},
-    ui::{focus, overlays::test_panel::TestPanel, pages::loadshare::LoadShare, shell::page_scroll::PageScroll, widgets::text_field},
+    platform::paths,
+    ui::widgets::text_field,
 };
 use gpui::{prelude::*, px, size, App, Bounds, KeyBinding, TextRenderingMode, WindowBounds, WindowOptions};
 use rbx_core::{
@@ -84,44 +83,17 @@ pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<st
         cx.spawn(async move |cx| {
             let window = cx.update(move |cx| {
                 cx.open_window(options, move |window, cx| {
-                    let mut state = AppState::initial(test_view);
-                    for (name, value) in scenes.iter().filter(|(name, _)| test_view && !name.starts_with("loadshare") && name != "keys" && name != "panel" && name != "size") {
-                        if let Err(error) = crate::model::testview::apply(&mut state, name, value) {
-                            eprintln!("{error}");
-                        }
+                    let app = cx.new(|cx| RbxApp::new(test_view, show_panel, window, cx));
+                    if test_view {
+                        app.update(cx, |app, _| {
+                            for (name, value) in &scenes {
+                                if let Err(error) = app.apply_scene(name, value) {
+                                    eprintln!("{error}");
+                                }
+                            }
+                        });
                     }
-                    let hwnd = window_handle(window);
-                    cx.new(|cx| {
-                        let focus = cx.focus_handle();
-                        window.focus(&focus, cx);
-                        cx.observe_window_activation(window, |app: &mut RbxApp, window, cx| {
-                            if window.is_window_active() {
-                                app.window_shown(cx);
-                            }
-                        })
-                        .detach();
-                        let loadshare = LoadShare::new(!test_view, window, cx);
-                        let mut app = RbxApp {
-                            loadshare,
-                            page_scroll: PageScroll::default(),
-                            test_panel: TestPanel::new(show_panel),
-                            dialog_focus: focus::DialogFocus::default(),
-                            state,
-                            hovered: None,
-                            background: Background::default(),
-                            hwnd,
-                            focus,
-                            redraw: None,
-                            sidebar_icon: None,
-                        };
-                        for (name, value) in scenes.iter().filter(|(name, _)| test_view && name.starts_with("loadshare")) {
-                            if let Err(error) = app.apply_loadshare_scene(name, value) {
-                                eprintln!("{error}");
-                            }
-                        }
-                        app.start(cx);
-                        app
-                    })
+                    app
                 })
             })
             .await
