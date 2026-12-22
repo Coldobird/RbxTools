@@ -122,8 +122,8 @@ Backend (`crates/core/`, the `rbx-core` crate, free of any UI toolkit). Both cra
 
 - `app/`: `AppService` (status, network pause, restart, update) over the `SteamControl` trait, with `LocalSteam` as the real Steam; and `PreferencesStore`.
 - `addons/loadshare/`: `LoadShareService`. `network/` finds and connects computers, `transfer/` shares and downloads files, `protocol` holds their messages, `group` and `code` the group and its code.
-- `steam/`: `SteamExecutable` (a validated `steam.exe`), `SteamInstallation` (finding Steam), `WindowsPath`, `SteamProcesses`, `SteamUi` (window readiness), `SteamRestarter` with an unelevated Explorer launcher, `OfflineSwitch` over Steam's `DevTools` endpoint, and `LoginChecker` with its isolated `LoginHelper` process. Only the diagnostics examples reach it from outside, through `rbx_core::diagnostics` (`core/examples/`).
-- `update/`: `UpdateCheck`, `GitHubReleases`, `ExpectedFile` verification, `Installer`, the `StagingFolder` handoff, `UpdateHelper`, and the post-update `complete_startup`.
+- `steam/`: `SteamExecutable` (a validated `steam.exe`), `SteamInstallation` (finding Steam), `WindowsPath`, `SteamProcesses`, `SteamUi` (window readiness), `SteamRestarter` with an unelevated Explorer launcher, `OfflineSwitch` over Steam's `DevTools` endpoint, and `LoginChecker` with its isolated `LoginHelper` process. Only the diagnostics examples reach it from outside, through `rbx_core::diagnostics` (`crates/core/examples/`).
+- `update/`: `check`, `GitHubReleases`, `ExpectedFile` verification, `Installer`, the `StagingFolder` handoff, `UpdateHelper`, and the post-update `complete_startup`.
 - `win32.rs`, `busy_flag.rs`, `poll.rs`, `json_file.rs`, `timings.rs`: shared Win32 wrappers, the "already running" guard, waiting with a deadline, settings files, and the timing log.
 
 Everything else:

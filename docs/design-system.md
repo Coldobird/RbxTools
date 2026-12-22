@@ -58,7 +58,7 @@ Use the roles in `Type` (`design/theme.rs`) through `text(element, role)`. Sizes
 - The sidebar and landscape stay fixed while the page scrolls. The page (max-width 1180) is centered beside the sidebar. Every page reserves 15px for the scrollbar.
 - Sidebar width / page padding are 260 / `36px 38px 64px`, 240 / `36px 25px 64px` at ≤1000px and 232 / `26px 20px 50px` at ≤760px.
 - Both grids round two columns down to even widths. `.tools-grid` uses equal-height rows and gap 22, switching to one column at ≤1000px. `.control-grid` uses gap 20 and stacks at ≤760px.
-- `.library-page` has 8px top padding and a heading at least 56 high with 28 below. `.tool-page` has 2px top padding. Use `.page-heading.tool-page-heading` with gap 20 and margin `6px 0 28px`. Start with the 48×56 `.tool-back` (41px `IconBack`, right margin −14), then the 60×60 mark and `h1`.
+- `.library-page` has 8px top padding and a heading at least 56 high with 28 below. `.tool-page` has 2px top padding. Use `.page-heading.tool-page-heading` with gap 20 and margin `6px 0 28px`. Start with the 48×56 `.tool-back` (41px `BACK`, right margin −14), then the 60×60 mark and `h1`.
 - Content cards without a control icon (e.g. LoadShare) use min-height 0, padding 22, gap 16 (18 and 12 at ≤1050px), spaced 16 apart. Their paragraphs have no margin or min-height and a max-width of 72ch. LoadShare's group bar card shows its state in the border: receive shade `#9fbd7f` when connected, muted while joining, invalid `#ff9485` when joining failed. The group bar's Share code turns into Copied for 2 seconds without changing width. Saved-group rows connect on click anywhere; their Forget X shows on hover or keyboard focus (always on touch). Create and join forms close with an X at the top right. Members show as an online row and, when anyone is away, an offline row. A running download says so with its moving bar and the arrow's tooltip, not a status label; its bar spans the card and the percent follows the bytes below it. The item arrow box shows its status by color only, never animated: download statuses in greens with amber for checking and paused, upload statuses in peach and burgundy. Add-on settings (LoadShare name) sit in the Settings modal as setting rows with an inline input. Disconnect wraps at ≤800px. Inside a group at heights ≥560px, scroll the shared items in the remaining space. Below 560px, scroll the document.
 
 ## Components
@@ -102,7 +102,7 @@ Use the roles in `Type` (`design/theme.rs`) through `text(element, role)`. Sizes
 |---|---|---|
 | running / connected | play / wifi | `#bed79e` |
 | connecting / restarting | spinner / rotating restart | `#ffd0bc` |
-| offline | wifiOff | `#ffd294` |
+| offline | `WIFI_OFF` | `#ffd294` |
 | unknown | alert | `#efd0bd` |
 
 **Toast** (`ui/overlays/toasts.rs`)
@@ -119,7 +119,7 @@ Use the roles in `Type` (`design/theme.rs`) through `text(element, role)`. Sizes
 - Library `.empty-slot` uses padding 36, `1px dashed #a06368` and `#d3a59f` on `#362029cc`.
 - LoadShare's empty notes use padding 16, `2px dashed #a8535c` and `#f0c7bb` on `#3f212d`.
 
-**Connected badge** (LoadShare) is drawn on a 19×19 grid (`assets/art/loadshare-connected.txt`) in its own green palette and shown only at 38px (2×). The group bar shows it when connected, a spinner while connecting and `wifiOff` otherwise.
+**Connected badge** (LoadShare) is drawn on a 19×19 grid (`assets/art/loadshare-connected.txt`) in its own green palette and shown only at 38px (2×). The group bar shows it when connected, a spinner while connecting and `WIFI_OFF` otherwise.
 
 **Progress bar** (LoadShare) uses a 20px-high `#351d28` track, 2px field border, 2px `#24121c` outer ring and direction-colored 10px segments with 2px gaps. Show a right-aligned tabular percentage after starting, including paused and stopped downloads. Paused and stopped bars use the muted family: ink `#f0c7bb`, fill `#d6a99f`, shade `#bf898a`.
 
