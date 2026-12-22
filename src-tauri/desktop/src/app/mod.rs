@@ -17,7 +17,7 @@ use crate::{
     platform::window::window_handle,
     ui::{
         focus::{self, DialogFocus},
-        hover,
+        hover, motion,
         overlays::{
             modal,
             test_panel::{self, TestPanel},
@@ -28,7 +28,8 @@ use crate::{
             loadshare::{self, LoadShare},
             steamy,
         },
-        shell::{landscape, page_scroll::PageScroll, sidebar},
+        scroll::{self, Scroll, Scroller},
+        shell::{landscape, page_scroll::PAGE_LOOK, sidebar},
     },
 };
 use gpui::{actions, div, prelude::*, px, Context, FocusHandle, Global, Task, Window};
@@ -45,8 +46,6 @@ pub const WINDOW_TITLE: &str = "RBX Tools";
 /// rounds them up. Shifting all content by this much makes every x.5 edge
 /// round up while whole-pixel edges stay put.
 const MIDPOINT_BIAS: f32 = 1. / 32.;
-/// Steps of the restart spin; the spinner's steps are twice as long.
-const ANIMATION_STEP_MS: u64 = 150;
 
 actions!(rbx_tools, [Dismiss, ToggleTestView, FocusNext, FocusPrevious]);
 
@@ -67,7 +66,7 @@ pub fn now_ms() -> u64 {
 pub struct RbxApp {
     pub state: AppState,
     pub loadshare: LoadShare,
-    pub page_scroll: PageScroll,
+    pub page_scroll: Scroller,
     pub test_panel: TestPanel,
     pub dialog_focus: DialogFocus,
     pub background: Background,
@@ -89,10 +88,12 @@ impl RbxApp {
             }
         })
         .detach();
+        // When the focused control goes away, the app takes its keys again.
+        cx.on_focus_lost(window, |app, window, cx| window.focus(&app.focus, cx)).detach();
         let mut app = Self {
             state: AppState::initial(test_view),
             loadshare: LoadShare::new(!test_view, window, cx),
-            page_scroll: PageScroll::default(),
+            page_scroll: Scroller::default(),
             test_panel: TestPanel::new(show_panel),
             dialog_focus: DialogFocus::default(),
             background: Background::default(),
@@ -122,23 +123,23 @@ impl Render for RbxApp {
         let viewport_width = f32::from(viewport.width);
         let layout = Layout { width: viewport_width, height: f32::from(viewport.height) };
         let tool_icon = self.state.tool_icon();
-        let animated = [tool_icon, self.state.restart_icon(), self.state.network_icon()].into_iter().flatten().any(StatusIcon::is_animated);
         // Every stepped animation on screen asks for its next step here.
-        let now = now_ms();
-        let next = |step: u64| now - now % step + step;
-        let loadshare = (self.state.page == Page::LoadShare).then(|| self.loadshare.next_frame(next)).flatten();
-        if let Some(due) = animated.then(|| next(ANIMATION_STEP_MS)).into_iter().chain(loadshare).min() {
+        let icons = [tool_icon, self.state.restart_icon(), self.state.network_icon()].into_iter().flatten().filter_map(StatusIcon::step_ms);
+        let loadshare = (self.state.page == Page::LoadShare).then(|| self.loadshare.steps()).into_iter().flatten();
+        if let Some(due) = icons.chain(loadshare).filter_map(motion::next_step).min() {
             self.redraw_at(due, cx);
         }
         let sidebar_opacity = self.sidebar_icon_opacity(tool_icon, cx);
         focus::begin_frame(cx);
         hover::begin_frame(cx);
         focus::enter(focus::Region::Page, cx);
+        focus::scrolls_with(Some(&self.page_scroll), cx);
         let page = match self.state.page {
             Page::Library => library::page(&self.state, layout, cx).into_any_element(),
             Page::Steamy => steamy::page(&self.state, layout, cx).into_any_element(),
             Page::LoadShare => loadshare::page(self, layout, cx),
         };
+        focus::scrolls_with(None, cx);
         self.sync_loadshare_fields(window, cx);
         focus::enter(focus::Region::Dialog, cx);
         let modal = match (&self.loadshare.state.confirm, self.state.modal) {
@@ -187,17 +188,25 @@ impl Render for RbxApp {
                         ),
                     ),
             )
-            .child(self.page_scroll.scrollbar())
+            .child(self.page_scroll.bar(&PAGE_LOOK).absolute().top_0().right_0().bottom_0().w(px(PAGE_LOOK.width)))
             .child(sidebar)
-            .children(toasts)
             .children(modal)
-            // `z-index: 60`: the panel stays above dialogs.
+            // `z-index`: toasts 40 over dialogs 30, and the panel 60 over both.
+            .children(toasts)
             .children(test_panel);
         div()
             .id("app")
             .track_focus(&self.focus)
             .on_action(cx.listener(|app, _: &Dismiss, _, cx| app.dismiss_modal(cx)))
             .on_action(cx.listener(|app, _: &ToggleTestView, _, cx| app.toggle_test_view(cx)))
+            .on_action(cx.listener(move |app, by: &Scroll, window, cx| {
+                // An open dialog holds the page still.
+                if !modal_open {
+                    let list = (app.state.page == Page::LoadShare).then_some(&app.loadshare.items);
+                    let areas: Vec<&Scroller> = std::iter::once(&app.page_scroll).chain(list).collect();
+                    scroll::on_key(by, &areas, window, cx);
+                }
+            }))
             .on_action(cx.listener(|_, _: &FocusNext, window, cx| focus::step(true, window, cx)))
             .on_action(cx.listener(|_, _: &FocusPrevious, window, cx| focus::step(false, window, cx)))
             .size_full()

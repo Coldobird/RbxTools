@@ -38,30 +38,32 @@ pub struct Paragraph {
     tail: bool,
 }
 
-/// Breaks `text` into lines no wider than `max` (unless one word is), where
-/// `width` measures a candidate line without its trailing space.
+/// Breaks `text` into lines no wider than `max`, where `width` measures a
+/// candidate line without its trailing space. A word wider than a whole line
+/// breaks inside (`overflow-wrap: anywhere`); a `max` of 0 asks for the widest word.
 fn break_lines(text: &str, max: Option<f32>, width: impl Fn(&str) -> f32) -> Vec<String> {
     let words: Vec<&str> = text.split(' ').filter(|word| !word.is_empty()).collect();
     // Most text fits on one line: measure it whole before trying each break.
     let whole = words.join(" ");
-    if max.is_none_or(|max| width(&whole) <= max) {
-        return vec![whole];
-    }
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    for word in words {
-        if line.is_empty() {
-            line = word.to_owned();
-            continue;
+    let Some(max) = max.filter(|max| width(&whole) > *max) else { return vec![whole] };
+    let mut lines: Vec<String> = Vec::new();
+    for mut word in words {
+        if let Some(line) = lines.last_mut() {
+            let candidate = format!("{line} {word}");
+            if width(&candidate) <= max {
+                *line = candidate;
+                continue;
+            }
         }
-        let candidate = format!("{line} {word}");
-        if max.is_some_and(|max| width(&candidate) > max) {
-            lines.push(std::mem::replace(&mut line, word.to_owned()));
-        } else {
-            line = candidate;
+        while max > 0. && width(word) > max {
+            // At least one letter goes on each line, however narrow.
+            let ends: Vec<usize> = word.char_indices().map(|(at, _)| at).skip(1).collect();
+            let Some(&end) = ends.get(ends.partition_point(|&end| width(&word[..end]) <= max).saturating_sub(1)) else { break };
+            lines.push(word[..end].to_owned());
+            word = &word[end..];
         }
+        lines.push(word.to_owned());
     }
-    lines.push(line);
     lines
 }
 
@@ -194,9 +196,11 @@ mod tests {
     }
 
     #[test]
-    fn long_words_overflow_alone_and_no_limit_keeps_one_line() {
-        assert_eq!(break_lines("abcdefgh ij", Some(12.), width), ["abcdefgh", "ij"]);
+    fn long_words_break_inside_and_no_limit_keeps_one_line() {
+        assert_eq!(break_lines("ab abcdefgh ij", Some(12.), width), ["ab", "abc", "def", "gh", "ij"]);
+        assert_eq!(break_lines("abcd", Some(2.), width), ["a", "b", "c", "d"]);
         assert_eq!(break_lines("ab cd ef", None, width), ["ab cd ef"]);
-        assert_eq!(break_lines("ab cd", Some(0.), width), ["ab", "cd"]);
+        // Measuring the narrowest box keeps words whole.
+        assert_eq!(break_lines("abc de", Some(0.), width), ["abc", "de"]);
     }
 }

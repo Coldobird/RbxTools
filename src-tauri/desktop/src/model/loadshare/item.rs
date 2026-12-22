@@ -13,6 +13,18 @@ pub enum ItemAction {
     StopSharing,
 }
 
+impl ItemAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Download => "Download",
+            Self::Pause | Self::Pausing => "Pause",
+            Self::Resume => "Resume",
+            Self::Show => "Show in folder",
+            Self::StopSharing => "Stop sharing",
+        }
+    }
+}
+
 /// What's happening to an item right now, shown by its row's arrow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Activity {
@@ -98,8 +110,6 @@ impl<'a> ItemView<'a> {
     }
 
     /// What the row's arrow says on hover.
-    // shortcut: the web shows this as the arrow's `title` tooltip; tooltips aren't ported yet, so only tests read it.
-    #[cfg(test)]
     pub fn activity_label(&self) -> String {
         match self.activity() {
             Activity::Checking => "Checking saved parts".into(),

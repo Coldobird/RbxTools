@@ -2,16 +2,19 @@
 
 use super::{empty_note, explanation};
 use crate::{
-    app::{now_ms, RbxApp},
+    app::RbxApp,
     design::{icons, theme::*},
     model::loadshare::{items_note, Activity, ItemAction, ItemView},
     paint::{current_icon, icon, label_icon, painted, paragraph, shadow, Panel},
     ui::{
+        focus,
         hover::{is_hovered, track_hover},
-        widgets::{button, clickable, fade, Backdrop, CARD_FILL, SMALL},
+        motion::step,
+        scroll::Look,
+        widgets::{button, clickable, fade, tip, Backdrop, CARD_FILL, SMALL},
     },
 };
-use gpui::{div, fill, point, prelude::*, px, size, AnyElement, Bounds, Context, Div, ElementId, Rgba, ScrollHandle};
+use gpui::{div, fill, point, prelude::*, px, size, AnyElement, Bounds, Context, Div, ElementId, Pixels, Rgba, Window};
 use rbx_core::addons::loadshare::DownloadPhase;
 
 /// An item card's padding (`.fast-send-item`), its arrow's size and its head's gap.
@@ -33,20 +36,22 @@ pub fn items(app: &RbxApp, views: &[ItemView], connected: bool, cx: &mut Context
         .text_color(colors::CARD_TEXT)
         .child(paragraph(if connected { "Shared items" } else { "Your downloads" }))
         .child(paragraph(items_note(views)));
+    let list = &app.loadshare.items;
+    focus::scrolls_with(Some(list), cx);
     let rows: Vec<AnyElement> = if views.is_empty() {
         vec![empty_note("Nothing shared yet. Share files or a folder to make them available to everyone here.").into_any_element()]
     } else {
-        views.iter().map(|view| item_row(app, view, cx)).collect()
+        views.iter().enumerate().map(|(index, view)| item_row(app, index, view, cx)).collect()
     };
-    let handle = app.loadshare.items.clone();
-    let list = div()
+    focus::scrolls_with(Some(&app.page_scroll), cx);
+    let scrolling = div()
         .id("ls-items")
-        .track_scroll(&handle)
+        .track_scroll(&list.handle)
         .overflow_y_scroll()
         .flex_1()
         .min_h(px(0.))
         .pt(px(4.))
-        .pr(px(7. + SCROLLBAR))
+        .pr(px(7. + LIST_LOOK.width))
         .pb(px(8.))
         .pl(px(4.))
         .column()
@@ -62,36 +67,26 @@ pub fn items(app: &RbxApp, views: &[ItemView], connected: bool, cx: &mut Context
         .mt(px(12.))
         .mr(px(-19.))
         .ml(px(-4.))
-        .child(list)
-        .child(scrollbar(handle))
+        .child(scrolling)
+        .child(list.bar(&LIST_LOOK).absolute().top_0().right_0().bottom_0().w(px(LIST_LOOK.width)))
 }
 
-const SCROLLBAR: f32 = 12.;
-
 /// `.fast-send-items::-webkit-scrollbar`: a dark track and a bevelled thumb.
-fn scrollbar(handle: ScrollHandle) -> impl IntoElement {
-    painted(move |bounds, window| {
-        let max = f32::from(handle.max_offset().y);
-        if max <= 0. {
-            return;
-        }
-        let track = Bounds::new(point(bounds.right() - px(SCROLLBAR), bounds.top()), size(px(SCROLLBAR), bounds.size.height));
-        window.paint_quad(fill(track, colors::SUNKEN));
-        let height = f32::from(bounds.size.height);
-        let thumb_height = (height * height / (height + max)).max(18.);
-        let scrolled = -f32::from(handle.offset().y) / max;
-        let top = track.top() + px((height - thumb_height) * scrolled);
-        let thumb = Bounds::new(point(track.left() + px(2.), top + px(2.)), size(px(SCROLLBAR - 4.), px(thumb_height - 4.)));
-        let w = thumb.size.width;
-        let h = thumb.size.height;
-        window.paint_quad(fill(thumb, colors::CARD_BORDER));
-        // inset 2px 2px #ed9090, then inset -2px -2px #994d57 above it.
-        window.paint_quad(fill(Bounds::new(thumb.origin, size(w, px(2.))), colors::BUTTON_LIGHT));
-        window.paint_quad(fill(Bounds::new(thumb.origin, size(px(2.), h)), colors::BUTTON_LIGHT));
-        window.paint_quad(fill(Bounds::new(point(thumb.left(), thumb.bottom() - px(2.)), size(w, px(2.))), color(0x994d57)));
-        window.paint_quad(fill(Bounds::new(point(thumb.right() - px(2.), thumb.top()), size(px(2.), h)), color(0x994d57)));
-    })
-    .cover()
+const LIST_LOOK: Look = Look { width: 12., button: 0., min_thumb: 18., paint: paint_scrollbar };
+
+fn paint_scrollbar(track: Bounds<Pixels>, (top, length): (f32, f32), hot: bool, window: &mut Window) {
+    window.paint_quad(fill(track, colors::SUNKEN));
+    let edge = px(2.);
+    let thumb = Bounds::new(point(track.left() + edge, track.top() + px(top) + edge), size(track.size.width - edge * 2., px(length) - edge * 2.));
+    window.paint_quad(fill(thumb, if hot { colors::BUTTON_LIGHT } else { colors::CARD_BORDER }));
+    // inset 2px 2px #ed9090, then inset -2px -2px #994d57 above it.
+    let across = size(thumb.size.width, edge);
+    let down = size(edge, thumb.size.height);
+    let shade = color(0x994d57);
+    window.paint_quad(fill(Bounds::new(thumb.origin, across), colors::BUTTON_LIGHT));
+    window.paint_quad(fill(Bounds::new(thumb.origin, down), colors::BUTTON_LIGHT));
+    window.paint_quad(fill(Bounds::new(point(thumb.left(), thumb.bottom() - edge), across), shade));
+    window.paint_quad(fill(Bounds::new(point(thumb.right() - edge, thumb.top()), down), shade));
 }
 
 /// An item's colours: green for what you download, peach for your own.
@@ -106,7 +101,7 @@ const RECEIVING: Ink = Ink { ink: colors::RECEIVE_INK, fill: colors::RECEIVE_FIL
 /// A paused or stopped download's meter.
 const STILL: Ink = Ink { ink: colors::CARD_TEXT, fill: colors::MUTED, shade: colors::VERSION };
 
-fn item_row(app: &RbxApp, view: &ItemView, cx: &mut Context<RbxApp>) -> AnyElement {
+fn item_row(app: &RbxApp, index: usize, view: &ItemView, cx: &mut Context<RbxApp>) -> AnyElement {
     let phase = view.row_phase();
     let colours = if view.mine() { SENDING } else { RECEIVING };
     let backdrop = Backdrop::new(CARD_FILL);
@@ -117,7 +112,7 @@ fn item_row(app: &RbxApp, view: &ItemView, cx: &mut Context<RbxApp>) -> AnyEleme
         .min_w(px(0.))
         .text_color(colors::HIGHLIGHT)
         .children(view.item.is_some_and(|i| i.folder).then(|| label_icon(icons::FOLDER, 16.)))
-        .child(div().min_w(px(0.)).truncate().child(view.name().to_owned()));
+        .child(tip(div().id(("item-name", index)).min_w(px(0.)).truncate().child(view.name().to_owned()), view.name().to_owned()));
     let state_ink = match phase {
         Some(DownloadPhase::Paused) => colors::CARD_TEXT,
         Some(DownloadPhase::Failed) => colors::ERROR_HINT,
@@ -137,7 +132,7 @@ fn item_row(app: &RbxApp, view: &ItemView, cx: &mut Context<RbxApp>) -> AnyEleme
     let head = if narrow {
         // The web UI's grid: the state takes a second row under the name, the button spans both.
         // An empty second row still keeps its 12px gap.
-        let first = div().row().gap(px(ITEM_GAP)).min_w(px(0.)).child(direction(view, &colours)).child(text_block);
+        let first = div().row().gap(px(ITEM_GAP)).min_w(px(0.)).child(direction(index, view, &colours)).child(text_block);
         let left = div().fill_width().column().gap(px(ITEM_GAP)).child(first).child(div().pl(px(DIRECTION + ITEM_GAP)).children(state));
         div().row().gap(px(ITEM_GAP)).min_w(px(0.)).child(left).child(action)
     } else {
@@ -145,7 +140,7 @@ fn item_row(app: &RbxApp, view: &ItemView, cx: &mut Context<RbxApp>) -> AnyEleme
             .row()
             .gap(px(ITEM_GAP))
             .min_w(px(0.))
-            .child(direction(view, &colours))
+            .child(direction(index, view, &colours))
             .child(text_block)
             .child(div().flex_none().children(state))
             .child(action)
@@ -184,7 +179,7 @@ fn item_row(app: &RbxApp, view: &ItemView, cx: &mut Context<RbxApp>) -> AnyEleme
 }
 
 /// The row's arrow: its colours say what is happening to the item.
-fn direction(view: &ItemView, c: &Ink) -> impl IntoElement {
+fn direction(index: usize, view: &ItemView, c: &Ink) -> impl IntoElement {
     let rise = |dy, spread, ink| vec![shadow(0., dy, spread, ink)];
     let (ink, background, inset) = match (view.row_phase(), view.activity()) {
         (_, Activity::Idle) if view.mine() => (c.ink, colors::DIALOG, rise(0., 2., c.shade)),
@@ -196,7 +191,8 @@ fn direction(view: &ItemView, c: &Ink) -> impl IntoElement {
         _ => (colors::SUNKEN, c.fill, vec![shadow(0., 3., 0., c.ink), shadow(0., -3., 0., c.shade)]),
     };
     let glyph = if view.mine() { icons::UPLOAD } else { icons::DOWNLOAD };
-    Panel::new(background).inset(inset).outer(vec![shadow(0., 0., 2., colors::SUNKEN)]).div().square(DIRECTION).centered().child(icon(glyph, 24., ink))
+    let arrow = Panel::new(background).inset(inset).outer(vec![shadow(0., 0., 2., colors::SUNKEN)]).div().square(DIRECTION).centered().child(icon(glyph, 24., ink));
+    tip(arrow.id(("item-arrow", index)), view.activity_label())
 }
 
 /// The progress meter: striped segments over the item's colour, a glint while it moves.
@@ -213,10 +209,9 @@ fn meter(view: &ItemView, colours: Ink) -> impl IntoElement {
         let span = Bounds::new(bounds.origin, size(width, bounds.size.height));
         window.with_content_mask(Some(gpui::ContentMask { bounds: span }), |window| {
             window.paint_quad(fill(span, colours.fill));
-            if moving {
-                // `fast-send-flow`: a 10px glint every 96px, stepping 12px each quarter second.
-                let step = (now_ms() % 2000 / GLINT_STEP_MS) as f32 * 12.;
-                let mut x = step - 96.;
+            // `fast-send-flow`: a 10px glint every 96px, stepping 12px each quarter second.
+            if let Some(at) = step(GLINT_STEP_MS, 8).filter(|_| moving) {
+                let mut x = at as f32 * 12. - 96.;
                 while px(x) < width {
                     window.paint_quad(fill(Bounds::new(point(span.left() + px(x), span.top() + px(2.)), size(px(10.), px(4.))), colours.ink));
                     x += 96.;
@@ -241,7 +236,7 @@ fn item_button(view: &ItemView, backdrop: &Backdrop, cx: &mut Context<RbxApp>) -
     let key = ElementId::from(format!("item:{id}"));
     let act = move |app: &mut RbxApp, cx: &mut Context<RbxApp>| app.item_action(action, id.clone(), cx);
     let (glyph, side, face, light, edge) = match action {
-        ItemAction::Download => return Some(button(key, &SMALL, "Download").on_click(cx, act).into_any_element()),
+        ItemAction::Download => return Some(button(key, &SMALL, action.label()).on_click(cx, act).into_any_element()),
         ItemAction::Pause | ItemAction::Pausing => (icons::PAUSE, 24., colors::SEND_FILL, colors::SEND_INK, colors::SEND_SHADE),
         ItemAction::Resume => (icons::PLAY, 16., colors::RECEIVE_FILL, colors::RECEIVE_INK, colors::RECEIVE_SHADE),
         ItemAction::Show => (icons::FOLDER, 24., colors::MUTED, colors::CARD_TEXT, colors::VERSION),
@@ -260,5 +255,5 @@ fn item_button(view: &ItemView, backdrop: &Backdrop, cx: &mut Context<RbxApp>) -
         .child(icon(glyph, side, colors::SUNKEN));
     let element = track_hover(element, cx);
     let element = if enabled { element } else { fade(element, backdrop, vec![]) };
-    Some(clickable(element, enabled, cx, act).into_any_element())
+    Some(tip(clickable(element, enabled, cx, act), action.label()).into_any_element())
 }

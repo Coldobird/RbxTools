@@ -1,6 +1,7 @@
 //! The Win32 window behind the GPUI one.
 
 use gpui::Window;
+use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
 
 /// The window's Win32 handle, for its file dialog and minimized check.
 pub fn window_handle(window: &Window) -> isize {
@@ -14,5 +15,13 @@ pub fn window_handle(window: &Window) -> isize {
 /// The window is minimized: the web UI's hidden page, which stops polling.
 pub fn is_minimized(hwnd: isize) -> bool {
     // SAFETY: IsIconic only reads the window's state; an invalid handle reads as not minimized.
-    hwnd != 0 && unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(hwnd as _) != 0 }
+    hwnd != 0 && unsafe { IsIconic(hwnd as _) != 0 }
+}
+
+/// Windows' "Animation effects" setting.
+pub fn animations_enabled() -> bool {
+    let mut enabled = 1i32;
+    // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL.
+    unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0) };
+    enabled != 0
 }

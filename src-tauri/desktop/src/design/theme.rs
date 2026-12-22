@@ -116,6 +116,8 @@ impl Type {
 static KERNING: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(vec![("kern".into(), 1)])));
 
 /// Applies a text role to an element.
+// shortcut: letters outside the pixel fonts (accents, Greek, Cyrillic) show in a system font; GPUI takes
+// fallbacks only from installed fonts, so drawing them in pixels means adding them to assets/fonts/ttf.
 pub fn text<T: Styled>(element: T, role: Type) -> T {
     element
         .font_family(role.family)

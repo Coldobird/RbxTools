@@ -65,8 +65,8 @@ impl RbxApp {
             });
         }
         if let Some(y) = self.loadshare.scroll_to {
-            self.loadshare.items.set_offset(point(px(0.), px(-y)));
-            if f32::from(self.loadshare.items.max_offset().y) >= y {
+            self.loadshare.items.handle.set_offset(point(px(0.), px(-y)));
+            if f32::from(self.loadshare.items.handle.max_offset().y) >= y {
                 self.loadshare.scroll_to = None;
             }
             cx.notify();

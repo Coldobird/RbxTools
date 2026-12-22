@@ -4,7 +4,7 @@ use super::{screenshot, Dismiss, FocusNext, FocusPrevious, RbxApp, Services, Tog
 use crate::{
     design::assets,
     platform::paths,
-    ui::widgets::text_field,
+    ui::{scroll, widgets::text_field},
 };
 use gpui::{prelude::*, px, size, App, Bounds, KeyBinding, TextRenderingMode, WindowBounds, WindowOptions};
 use rbx_core::{
@@ -55,6 +55,7 @@ pub fn run(test_view: bool, scenes: Vec<(String, String)>, screenshot: Option<st
             KeyBinding::new("tab", FocusNext, None),
             KeyBinding::new("shift-tab", FocusPrevious, None),
         ]);
+        scroll::bind_keys(cx);
         text_field::bind_keys(cx);
         timings::mark("app.setup.end");
 

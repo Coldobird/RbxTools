@@ -11,6 +11,7 @@ use crate::{
     model::loadshare::{self as model, explain, item_views, Form, LoadShareState},
     paint::{icon, paragraph, Glyph},
     ui::{
+        scroll::Scroller,
         tools::LOADSHARE,
         widgets::{
             text_field::{InputEvent, TextInput},
@@ -18,7 +19,7 @@ use crate::{
         },
     },
 };
-use gpui::{div, prelude::*, px, AnyElement, Context, Div, Entity, ScrollHandle, Task, Window};
+use gpui::{div, prelude::*, px, AnyElement, Context, Div, Entity, Task, Window};
 use items::{GLINT_STEP_MS, ITEM_PADDING};
 use rbx_core::addons::loadshare::{DownloadPhase, GroupPhase, GroupStatus};
 
@@ -36,7 +37,7 @@ pub struct LoadShare {
     pub code: Entity<TextInput>,
     pub name: Entity<TextInput>,
     pub focus_next: Option<Field>,
-    pub items: ScrollHandle,
+    pub items: Scroller,
     /// A test view scroll, applied once the list can scroll that far.
     pub scroll_to: Option<f32>,
     pub poll: Option<Task<()>>,
@@ -77,14 +78,14 @@ impl Fit {
 }
 
 impl LoadShare {
-    /// When the page's next animation step is due, given `next(step)`: the
-    /// connecting and busy chases, and the glint on moving meters.
-    pub fn next_frame(&self, next: impl Fn(u64) -> u64) -> Option<u64> {
+    /// How often each of the page's animations on screen steps: the connecting
+    /// and busy chases, and the glint on moving meters.
+    pub fn steps(&self) -> impl Iterator<Item = u64> {
         let state = &self.state;
         let group = state.status.group.as_ref();
         let chase = state.busy() || group.is_some_and(|g| g.phase == GroupPhase::Connecting);
         let glint = group.is_some() && state.status.downloads.iter().any(|d| d.phase == DownloadPhase::Transferring);
-        chase.then(|| next(CHASE_STEP_MS)).into_iter().chain(glint.then(|| next(GLINT_STEP_MS))).min()
+        chase.then_some(CHASE_STEP_MS).into_iter().chain(glint.then_some(GLINT_STEP_MS))
     }
 
     /// Builds the fields and routes their events to the app.
@@ -117,7 +118,7 @@ impl LoadShare {
             code,
             name,
             focus_next: None,
-            items: ScrollHandle::new(),
+            items: Scroller::default(),
             scroll_to: None,
             poll: None,
             copied: None,

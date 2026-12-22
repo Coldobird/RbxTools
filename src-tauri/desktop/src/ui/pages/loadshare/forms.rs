@@ -9,9 +9,9 @@ use crate::{
     ui::{
         hover::{is_hovered, track_hover},
         widgets::{
-            button, chase, clickable,
+            button, chase, clickable, fade,
             text_field::{placed, TextInput},
-            Backdrop, Handler, CARD_FILL, PRIMARY,
+            tip, Backdrop, Handler, CARD_FILL, PRIMARY,
         },
     },
 };
@@ -69,6 +69,9 @@ fn group_row(state: &LoadShareState, saved: &GroupEntry, cx: &mut Context<RbxApp
     let row = clickable(track_hover(row, cx), enabled, cx, move |app, cx| app.send(Command::Connect(id.clone()), cx));
     // Only the row's colour answers a press.
     let row = row.when(enabled, |row| row.active(|style| style.bg(colors::NAV_ACTIVE)));
+    // Disabled, its words fade but not the row behind them.
+    let behind = Backdrop::new(colors::INSET);
+    let row = if enabled { row } else { fade(row, &behind, vec![]) };
 
     let can_forget = !state.busy();
     let forget = div()
@@ -92,7 +95,8 @@ fn group_row(state: &LoadShareState, saved: &GroupEntry, cx: &mut Context<RbxApp
         app.loadshare_edit(|state| state.forget_group(&id), cx);
     });
     let forget = forget.when(can_forget, |x| x.focus_visible(|style| style.visible()).active(|style| style.top(px(8.))));
-    div().relative().child(row).child(forget)
+    let forget = if can_forget { forget } else { fade(forget, &behind, vec![]) };
+    div().relative().child(row).child(tip(forget, format!("Forget {}", saved.name)))
 }
 
 /// A form's title, with an X that goes back to the saved groups.
@@ -108,7 +112,7 @@ fn form_heading(glyph: Glyph, title: &'static str, cx: &mut Context<RbxApp>) -> 
         .row()
         .gap(px(16.))
         .child(heading(glyph, title).fill_width())
-        .child(clickable(close, true, cx, |app, cx| app.show_loadshare_form(Form::Groups, cx)))
+        .child(tip(clickable(close, true, cx, |app, cx| app.show_loadshare_form(Form::Groups, cx)), "Cancel"))
 }
 
 fn field(caption: &'static str, input: &Entity<TextInput>, hint: &Option<String>, help: Option<&'static str>, cx: &mut Context<RbxApp>) -> Div {

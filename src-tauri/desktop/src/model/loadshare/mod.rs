@@ -168,6 +168,10 @@ impl LoadShareState {
     }
 
     pub fn create_group(&mut self) -> Option<Command> {
+        // Enter reaches here past the disabled button.
+        if self.busy() {
+            return None;
+        }
         let name = self.group_name.trim();
         if name.is_empty() {
             self.hints = Hints { group_name: Some("Give the group a name.".into()), ..Hints::default() };
@@ -177,6 +181,9 @@ impl LoadShareState {
     }
 
     pub fn join(&mut self) -> Option<Command> {
+        if self.busy() {
+            return None;
+        }
         let code = clean(&self.code_input);
         let hint = if code.is_empty() { Some("Paste the group code.".to_owned()) } else { code_hint(&code) };
         if let Some(hint) = hint {
@@ -284,7 +291,6 @@ impl LoadShareState {
         self.version
     }
 
-    /// A poll's reading, unless a command's newer answer arrived meanwhile.
     /// Takes a status read since `version`, unless a command answered first;
     /// says whether anything changed.
     pub fn polled(&mut self, version: u64, status: LoadShareStatus) -> bool {
@@ -382,6 +388,17 @@ mod tests {
         let mut state = LoadShareState::new(true);
         state.status = LoadShareStatus { name: "DESKTOP-7Q2".into(), save_folder: String::new(), groups: Vec::new(), group: Some(group), downloads };
         state
+    }
+
+    #[test]
+    fn enter_never_repeats_a_request_still_running() {
+        let mut state = LoadShareState::new(true);
+        state.set_group_name("Night Shift".into());
+        state.set_code_input(format!("{CODE_PREFIX}{}", "a".repeat(CODE_LENGTH)));
+        let create = state.create_group().unwrap();
+        assert!(state.join().is_some());
+        state.begin(&create);
+        assert!(state.create_group().is_none() && state.join().is_none());
     }
 
     #[test]

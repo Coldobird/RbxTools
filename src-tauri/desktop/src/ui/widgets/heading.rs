@@ -1,6 +1,6 @@
 //! Page titles and a tool page's heading.
 
-use super::clickable;
+use super::{clickable, tip};
 use crate::{
     app::RbxApp,
     design::{icons, layout::Layout, theme::*},
@@ -53,6 +53,6 @@ fn back_button(cx: &mut Context<RbxApp>) -> impl IntoElement {
         .text_color(colors::ACCENT_SOFT)
         .hover(|style| style.text_color(colors::HIGHLIGHT).left(px(-2.)))
         .child(current_icon(icons::BACK, 41.));
-    clickable(element, true, cx, |app, cx| app.show_page(Page::Library, cx))
-        .active(|style| style.text_color(color(0xf39897)).left(px(-4.)).top(px(0.)))
+    let button = clickable(element, true, cx, |app, cx| app.show_page(Page::Library, cx));
+    tip(button, "Back to tool library").active(|style| style.text_color(color(0xf39897)).left(px(-4.)).top(px(0.)))
 }

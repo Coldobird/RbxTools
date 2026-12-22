@@ -12,7 +12,7 @@ use crate::{
     paint::{current_icon, icon, paragraph, path, Glyph},
     ui::{
         hover::{is_hovered, track_hover},
-        widgets::{button, chase, clickable, text_button, Backdrop, CARD_FILL, PRIMARY, SMALL},
+        widgets::{button, chase, clickable, text_button, tip, Backdrop, CARD_FILL, PRIMARY, SMALL},
     },
 };
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, ElementId, Rgba, Stateful};
@@ -55,7 +55,7 @@ pub fn group_bar(app: &RbxApp, group: &GroupStatus, cx: &mut Context<RbxApp>) ->
         .child(
             div()
                 .fill_width()
-                .child(div().truncate().text_color(colors::HIGHLIGHT).child(group.name.clone()))
+                .child(tip(div().id("ls-group-name").truncate().text_color(colors::HIGHLIGHT).child(group.name.clone()), group.name.clone()))
                 .child(div().text_color(if group.phase == GroupPhase::Connected { colors::RECEIVE_INK } else { colors::CARD_TEXT }).child(group_subtitle(group, &state.status.name))),
         )
         .child(div().flex_none().children(copy));
@@ -104,7 +104,8 @@ fn copy_button(copied: bool, cx: &mut Context<RbxApp>) -> Stateful<Div> {
         .grid()
         .child(face(icons::SHARE, 13., "Share code", !copied))
         .child(face(icons::CHECK, 13., "Copied", copied));
-    clickable(track_hover(element, cx), true, cx, |app, cx| app.copy_code(cx))
+    let button = clickable(track_hover(element, cx), true, cx, |app, cx| app.copy_code(cx));
+    tip(button, "Copies your code for this group. Anyone with it can join.")
 }
 
 pub fn share_panel(app: &RbxApp, group: &GroupStatus, cx: &mut Context<RbxApp>) -> Div {
@@ -148,7 +149,7 @@ pub fn share_panel(app: &RbxApp, group: &GroupStatus, cx: &mut Context<RbxApp>) 
         .border_color(if folder_hover { colors::FIELD_BORDER } else { colors::BORDER })
         .text_color(if folder_hover { colors::HIGHLIGHT } else { colors::BUTTON_TEXT })
         .child(current_icon(icons::FOLDER, 16.))
-        .child(path(folder).fill_width());
+        .child(path(folder.clone()).fill_width());
     let mut share = |id, glyph, words, picker| {
         button(id, &PRIMARY, words).icon(glyph, 18.).enabled(enabled, &backdrop).on_click(cx, move |app, cx| app.pick(picker, Command::Share, cx)).fill_width()
     };
@@ -157,6 +158,7 @@ pub fn share_panel(app: &RbxApp, group: &GroupStatus, cx: &mut Context<RbxApp>) 
         share("ls-share-folder", icons::FOLDER, "Share folder", pick_share_folder),
     ];
     let folder_button = clickable(track_hover(folder_button, cx), true, cx, |app, cx| app.open_folder(None, cx));
+    let folder_button = tip(folder_button, format!("Open {folder}"));
     let change = text_button("ls-change-folder", "Change")
         .enabled(enabled, &backdrop)
         .on_click(cx, |app, cx| app.pick(pick_save_folder, |mut paths| Command::SetSaveFolder(paths.remove(0)), cx))

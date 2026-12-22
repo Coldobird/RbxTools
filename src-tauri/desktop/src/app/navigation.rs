@@ -31,9 +31,12 @@ impl RbxApp {
         cx.notify();
     }
 
-    /// Backdrop click or Escape. A forced restart and a running install must be answered explicitly.
+    /// Backdrop click or Escape. A forced restart and a running install must be answered explicitly;
+    /// LoadShare's questions take it as no.
     pub fn dismiss_modal(&mut self, cx: &mut Context<Self>) {
-        if self.can_dismiss_modal() {
+        if self.loadshare.state.confirm.is_some() {
+            self.answer(false, cx);
+        } else if self.can_dismiss_modal() {
             self.close_modal(cx);
         }
     }

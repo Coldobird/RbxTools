@@ -11,7 +11,7 @@ use crate::{
     ui::{
         hover::{is_hovered, track_hover},
         tools::TOOLS,
-        widgets::{clickable, nudged, Handler, IconPlace},
+        widgets::{clickable, nudged, tip, Handler, IconPlace},
     },
 };
 use gpui::{div, fill, point, prelude::*, px, size, AnyElement, Bounds, Context, ElementId, SharedString};
@@ -38,7 +38,10 @@ pub fn sidebar(state: &AppState, layout: Layout, tool_icon: Option<(StatusIcon, 
         let status = tool_icon.filter(|_| tool.page == Page::Steamy);
         let item = NavItem {
             active: state.page == tool.page,
-            trailing: status.map(|(icon, opacity)| div().ml_auto().opacity(opacity).child(icon.element(IconPlace::Sidebar)).into_any_element()),
+            trailing: status.map(|(icon, opacity)| {
+                let icon = div().id("nav-status").ml_auto().opacity(opacity).child(icon.element(IconPlace::Sidebar));
+                tip(icon, state.tool_label()).into_any_element()
+            }),
             ..NavItem::new(("nav", tool.page as usize), tool.mark.small(), tool.name)
         };
         nav = nav.child(item.element(layout, cx, |app, cx| app.show_page(tool.page, cx)));

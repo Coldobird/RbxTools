@@ -1,8 +1,8 @@
 //! A single-line text field, adapted from GPUI's `examples/input.rs`.
 
-use crate::{design::theme::*, ui::focus};
+use crate::{design::theme::*, paint::painted, ui::focus};
 use gpui::{
-    actions, canvas, div, fill, point, prelude::*, px, size, Action, App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementInputHandler,
+    actions, canvas, div, fill, point, prelude::*, px, size, Action, App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Div, ElementInputHandler,
     Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
     Pixels, Point, Rgba, ShapedLine, SharedString, UTF16Selection, Window,
 };
@@ -72,9 +72,9 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 /// `input`, recorded in tab order where it is placed.
-pub fn placed(input: &Entity<TextInput>, cx: &mut App) -> Entity<TextInput> {
-    focus::register(&input.focus_handle(cx), cx);
-    input.clone()
+pub fn placed(input: &Entity<TextInput>, cx: &mut App) -> Div {
+    let place = focus::register(&input.focus_handle(cx), cx);
+    div().relative().child(input.clone()).child(painted(move |bounds, _| place.set(bounds)).cover())
 }
 
 pub enum InputEvent {
@@ -113,6 +113,13 @@ impl TextInput {
     pub fn new(max_chars: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         cx.on_blur(&focus, window, |_, _, cx| cx.emit(InputEvent::Blur)).detach();
+        // Tabbing into a field selects what it holds.
+        cx.on_focus(&focus, window, |input, window, cx| {
+            if window.last_input_was_keyboard() {
+                input.select_all(&SelectAll, window, cx);
+            }
+        })
+        .detach();
         Self {
             focus,
             content: SharedString::default(),
@@ -178,7 +185,7 @@ impl TextInput {
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.replace_text_in_range(None, &text.replace(['\r', '\n'], " "), window, cx);
+            self.replace_text_in_range(None, &text.replace(['\r', '\n'], ""), window, cx);
         }
     }
 

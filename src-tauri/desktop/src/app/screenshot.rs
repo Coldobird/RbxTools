@@ -35,6 +35,13 @@ pub async fn save_screenshot(window: gpui::WindowHandle<RbxApp>, path: std::path
             }
             continue;
         }
+        // `hover:x,y` rests the pointer there.
+        if let Some((x, y)) = key.strip_prefix("hover:").and_then(|at| at.split_once(',')) {
+            let position = gpui::point(px(x.parse().unwrap_or(0.)), px(y.parse().unwrap_or(0.)));
+            let event = gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position, pressed_button: None, modifiers: gpui::Modifiers::default() });
+            let _ = cx.update_window(window.into(), |_, window, cx| window.dispatch_event(event, cx));
+            continue;
+        }
         let source: &'static str = Box::leak(key.into_boxed_str());
         match gpui::Keystroke::parse(source) {
             Ok(keystroke) => {

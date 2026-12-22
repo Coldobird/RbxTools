@@ -1,7 +1,7 @@
 //! Redraws for the stepped animations, asked for only while one shows.
 
 use super::{now_ms, RbxApp};
-use crate::model::views::StatusIcon;
+use crate::{model::views::StatusIcon, platform::window::animations_enabled};
 use gpui::Context;
 use std::time::Duration;
 
@@ -26,7 +26,7 @@ impl RbxApp {
             (Some(icon), _) => Some((icon, now)),
             (None, _) => None,
         };
-        let Some((_, since)) = self.sidebar_icon.filter(|(icon, _)| expires(*icon)) else {
+        let Some((_, since)) = self.sidebar_icon.filter(|(icon, _)| expires(*icon) && animations_enabled()) else {
             return 1.;
         };
         let age = now - since;
