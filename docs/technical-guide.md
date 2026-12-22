@@ -57,9 +57,9 @@ The script prints the real build/output path, including any Windows packaged-app
 
 Repeated builds copy only changed source files. Cargo uses its default CPU parallelism; set `CARGO_BUILD_JOBS` yourself to limit it on machines with less memory. `check` runs the tests.
 
-CI runs the `rbx-core` and `rbx-desktop` tests after building the app, with the same release profile. This reuses release dependencies instead of compiling a separate debug dependency set; artifacts and releases are uploaded only after the tests pass. Distribution builds retain size-focused Fat LTO and one codegen unit: tested alternatives increased executable size and did not demonstrate a consistent compile-time benefit.
+CI has three jobs. `test` runs the tests and `cargo test-ui` from one debug build, and is the only one that runs on pull requests. `build` makes the release executable at the same time and uploads it as an artifact. `release` publishes it once both pass. Distribution builds retain size-focused Fat LTO and one codegen unit: tested alternatives increased executable size and did not demonstrate a consistent compile-time benefit.
 
-Manual workflow runs can select `benchmark_only` to build and test without publishing a release.
+Manual workflow runs can select `benchmark_only` to build and test without publishing a release. Otherwise they publish to the app version's release, or to the tag you enter, replacing its executable.
 
 Rust on this machine was installed to `%USERPROFILE%\.cargo\bin` without changing the system PATH. The staging script adds it for its own session.
 
