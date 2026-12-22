@@ -5,16 +5,16 @@
 //! last time. Files never pass through
 //! anyone: each download connects straight to the member sharing it.
 
-use super::code::GroupCode;
+use super::code::{group_id, GroupCode};
 use super::network::directory::{Directory, Listing};
 use super::network::link::{LinkWriter, SecureLink, SILENCE_LIMIT};
-use super::network::{self, Target};
+use super::network::{self, Sockets, Target};
 use super::protocol::{clip_name, Hello, ItemInfo, MemberInfo, Mesh, Upload};
-use super::transfer::{describe, upload::Shares};
+use super::transfer::{describe, upload::{Share, Shares}};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::io;
-use std::net::{Shutdown, SocketAddr, SocketAddrV6, TcpListener, TcpStream};
+use std::net::{SocketAddr, SocketAddrV6, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -88,7 +88,6 @@ pub struct Group {
     error: Mutex<Option<String>>,
     closed: AtomicBool,
     peers: Mutex<BTreeMap<u32, Peer>>,
-    my_items: Mutex<Vec<ItemInfo>>,
     /// Links to the other members by number; two may reach the same member.
     links: Mutex<Vec<(u64, LinkWriter)>>,
     next_link: AtomicU64,
@@ -96,17 +95,15 @@ pub struct Group {
     /// Where members were reached, most recent first.
     known: Mutex<Vec<SocketAddrV6>>,
     dialing: Mutex<HashSet<SocketAddrV6>>,
-    sockets: Mutex<Vec<(SocketAddr, TcpStream)>>,
+    sockets: Sockets,
 }
 
 impl Group {
-    /// Opens the group on this computer, reachable at `address`, and reaches
+    /// Opens the group of `secret` on this computer, reachable at `address`, and reaches
     /// for the members last seen at `known` and those in `directory`. A
     /// group with no name yet is being joined: it's connecting until a member
     /// answers, and fails once nobody did.
-    #[allow(clippy::too_many_arguments)]
     pub fn open(
-        id: String,
         secret: [u8; 16],
         name: String,
         identity: Identity,
@@ -117,7 +114,7 @@ impl Group {
     ) -> io::Result<Arc<Self>> {
         let joining = name.is_empty();
         let group = Arc::new(Self {
-            id,
+            id: group_id(&secret),
             secret,
             shares: Shares::default(),
             me: u32::from_le_bytes(super::network::link::random_bytes::<4>()),
@@ -131,13 +128,12 @@ impl Group {
             error: Mutex::new(None),
             closed: AtomicBool::new(false),
             peers: Mutex::new(BTreeMap::new()),
-            my_items: Mutex::new(Vec::new()),
             links: Mutex::new(Vec::new()),
             next_link: AtomicU64::new(0),
             sequence: AtomicU64::new(0),
             known: Mutex::new(Vec::new()),
             dialing: Mutex::new(HashSet::new()),
-            sockets: Mutex::new(Vec::new()),
+            sockets: Sockets::default(),
         });
         for address in known.into_iter().rev() {
             group.remember(address);
@@ -212,7 +208,7 @@ impl Group {
 
     /// Your items, then everyone else's.
     pub fn items(&self) -> Vec<ItemInfo> {
-        let mut items = self.my_items.lock().unwrap().clone();
+        let mut items = self.shares.infos();
         items.extend(self.peers.lock().unwrap().values().flat_map(|p| p.items.iter().cloned()));
         items
     }
@@ -222,15 +218,14 @@ impl Group {
         self.peers.lock().unwrap().get(&member).map(|p| p.address)
     }
 
-    /// Lists `item` for everyone. This computer must already share it.
-    pub fn share(&self, item: ItemInfo) {
-        self.my_items.lock().unwrap().push(item);
+    /// Lists `share` for everyone.
+    pub fn share(&self, share: Share) {
+        self.shares.add(share);
         self.broadcast();
     }
 
     pub fn unshare(&self, id: &str) {
         self.shares.remove(id);
-        self.my_items.lock().unwrap().retain(|i| i.id != id);
         self.broadcast();
     }
 
@@ -335,10 +330,10 @@ impl Group {
     /// Follows member `id` over `link` until the link ends.
     fn attach(self: &Arc<Self>, link: SecureLink, id: u32, key: String, name: &str, address: SocketAddrV6) {
         let Ok(peer) = link.stream().peer_addr() else { return };
-        self.track(link.stream());
+        self.sockets.track(link.stream());
         let (writer, mut reader) = link.split();
         if writer.set_write_timeout(Some(WRITE_TIMEOUT)).is_err() || reader.set_read_timeout(Some(SILENCE_LIMIT)).is_err() {
-            self.untrack(peer);
+            self.sockets.untrack(peer);
             return;
         }
         let number = self.next_link.fetch_add(1, Ordering::Relaxed);
@@ -367,7 +362,7 @@ impl Group {
             }
         }
         self.links.lock().unwrap().retain(|(n, _)| *n != number);
-        self.untrack(peer);
+        self.sockets.untrack(peer);
         let mut peers = self.peers.lock().unwrap();
         if let Some(gone) = peers.get_mut(&id) {
             gone.links -= 1;
@@ -401,7 +396,7 @@ impl Group {
         let mut links = self.links.lock().unwrap();
         let state = Mesh::State {
             sequence: self.sequence.fetch_add(1, Ordering::Relaxed) + 1,
-            items: self.my_items.lock().unwrap().clone(),
+            items: self.shares.infos(),
             members: self.peers.lock().unwrap().iter().map(|(id, p)| (*id, p.address)).collect(),
         };
         send_all(&mut links, &state);
@@ -508,24 +503,6 @@ impl Group {
         true
     }
 
-    /// Keeps a clone of `stream` to shut down on close; after a close, or
-    /// if it's already gone, shuts it now.
-    fn track(&self, stream: &TcpStream) {
-        let mut sockets = self.sockets.lock().unwrap();
-        match (stream.peer_addr(), stream.try_clone()) {
-            (Ok(peer), Ok(clone)) if !self.closed.load(Ordering::SeqCst) => sockets.push((peer, clone)),
-            _ => {
-                let _ = stream.shutdown(Shutdown::Both);
-            }
-        }
-    }
-
-    /// Forgets the socket to `peer`; it's keyed by the address seen when
-    /// tracked, since a dead socket can't report its peer.
-    fn untrack(&self, peer: SocketAddr) {
-        self.sockets.lock().unwrap().retain(|(address, _)| *address != peer);
-    }
-
     /// Ends the group on this computer. The first reason counts. Uploads
     /// already running keep going until this computer leaves.
     fn close(&self, phase: GroupPhase, reason: Option<String>) {
@@ -537,9 +514,7 @@ impl Group {
         *current = phase;
         drop(current);
         self.links.lock().unwrap().clear();
-        for (_, socket) in self.sockets.lock().unwrap().drain(..) {
-            let _ = socket.shutdown(Shutdown::Both);
-        }
+        self.sockets.close();
     }
 }
 

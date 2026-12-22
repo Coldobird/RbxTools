@@ -4,13 +4,13 @@
 
 use crate::addons::loadshare::network::link::{random_bytes, LinkReader, SILENCE_LIMIT};
 use super::manifest::CHUNK_SIZE;
-use crate::addons::loadshare::network::{self, Target};
+use crate::addons::loadshare::network::{self, Sockets, Target};
 use crate::addons::loadshare::protocol::{Hello, Need, Upload};
 use super::receiver::Incoming;
 use super::Transfer;
 use super::upload::{END_OF_CHUNKS, FRAME_HEADER};
 use std::io;
-use std::net::{Shutdown, SocketAddrV6, TcpStream};
+use std::net::SocketAddrV6;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -28,7 +28,7 @@ pub struct Download {
     /// Where it saves, kept for resumes even if the save folder changes.
     folder: PathBuf,
     transfer: Mutex<Arc<Transfer>>,
-    /// The current run's sockets; each run has its own.
+    /// The current run's sockets; each run has its own, so closing them can't touch a later run's.
     sockets: Mutex<Arc<Sockets>>,
     /// The current run, which the next one waits for so they never share files.
     run: Mutex<Option<JoinHandle<()>>>,
@@ -151,36 +151,6 @@ impl Download {
                 incoming.abandon(error);
                 return sockets.close();
             }
-        }
-    }
-}
-
-/// The links of one run, so closing them can't touch a later run's.
-/// A link opened after the close is shut at once, so a pause can't miss it.
-#[derive(Default)]
-struct Sockets(Mutex<SocketList>);
-
-#[derive(Default)]
-struct SocketList {
-    closed: bool,
-    open: Vec<TcpStream>,
-}
-
-impl Sockets {
-    fn track(&self, stream: &TcpStream) {
-        let mut sockets = self.0.lock().unwrap();
-        if sockets.closed {
-            let _ = stream.shutdown(Shutdown::Both);
-        } else if let Ok(clone) = stream.try_clone() {
-            sockets.open.push(clone);
-        }
-    }
-
-    fn close(&self) {
-        let mut sockets = self.0.lock().unwrap();
-        sockets.closed = true;
-        for socket in sockets.open.drain(..) {
-            let _ = socket.shutdown(Shutdown::Both);
         }
     }
 }

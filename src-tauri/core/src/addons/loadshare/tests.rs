@@ -41,7 +41,7 @@ fn open(name: &str, my_name: &str, known: Vec<SocketAddrV6>) -> Arc<Group> {
 fn open_with(name: &str, my_name: &str, known: Vec<SocketAddrV6>, board: Arc<Board>) -> Arc<Group> {
     let (listener, address) = loopback();
     let identity = Identity { key: code::hex(&network::link::random_bytes::<8>()), name: my_name.into() };
-    Group::open("g".into(), [9; 16], name.into(), identity, listener, address, known, board).unwrap()
+    Group::open([9; 16], name.into(), identity, listener, address, known, board).unwrap()
 }
 
 /// Where the code of `member` leads.

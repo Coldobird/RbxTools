@@ -8,7 +8,8 @@ pub mod link;
 use link::SecureLink;
 use serde::Serialize;
 use std::io;
-use std::net::{Ipv6Addr, SocketAddr, SocketAddrV6, TcpListener, TcpStream, UdpSocket};
+use std::net::{Ipv6Addr, Shutdown, SocketAddr, SocketAddrV6, TcpListener, TcpStream, UdpSocket};
+use std::sync::Mutex;
 use std::time::Duration;
 
 const PREFERRED_PORT: u16 = 47821;
@@ -112,6 +113,44 @@ pub fn listen() -> io::Result<TcpListener> {
         std::thread::sleep(Duration::from_millis(50));
     }
     TcpListener::bind(SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, 0, 0, 0))
+}
+
+/// Open connections that must all end together, each with its peer's address.
+#[derive(Default)]
+pub struct Sockets(Mutex<SocketList>);
+
+#[derive(Default)]
+struct SocketList {
+    closed: bool,
+    open: Vec<(SocketAddr, TcpStream)>,
+}
+
+impl Sockets {
+    /// Keeps a clone of `stream` to shut down on close; after a close, or
+    /// if it's already gone, shuts it now, so a close can't miss it.
+    pub fn track(&self, stream: &TcpStream) {
+        let mut sockets = self.0.lock().unwrap();
+        match (stream.peer_addr(), stream.try_clone()) {
+            (Ok(peer), Ok(clone)) if !sockets.closed => sockets.open.push((peer, clone)),
+            _ => {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+        }
+    }
+
+    /// Forgets the socket to `peer`; it's keyed by the address seen when
+    /// tracked, since a dead socket can't report its peer.
+    pub fn untrack(&self, peer: SocketAddr) {
+        self.0.lock().unwrap().open.retain(|(address, _)| *address != peer);
+    }
+
+    pub fn close(&self) {
+        let mut sockets = self.0.lock().unwrap();
+        sockets.closed = true;
+        for (_, socket) in sockets.open.drain(..) {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+    }
 }
 
 /// Who a connection attempt is for, so a failure can say what to do.

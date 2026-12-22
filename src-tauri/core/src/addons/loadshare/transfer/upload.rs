@@ -64,6 +64,11 @@ impl Shares {
         self.items.lock().unwrap().iter().find(|s| s.info.id == id).cloned()
     }
 
+    /// How the others see each item.
+    pub fn infos(&self) -> Vec<ItemInfo> {
+        self.items.lock().unwrap().iter().map(|s| s.info.clone()).collect()
+    }
+
     /// Stops sharing `id`; downloads in progress end and keep what arrived.
     pub fn remove(&self, id: &str) {
         self.items.lock().unwrap().retain(|share| {

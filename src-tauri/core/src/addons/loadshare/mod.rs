@@ -73,47 +73,37 @@ impl LoadShareService {
     /// Creates a group and opens it.
     pub fn create_group(&self, name: &str) -> Result<LoadShareStatus, Error> {
         let name = clean_name(name, "Give the group a name.")?;
-        network::firewall::allow_inbound();
-        let mut state = self.state.lock().unwrap();
-        let secret = network::link::random_bytes::<16>();
-        let group = state.open(code::group_id(&secret), secret, name, Vec::new())?;
-        drop(state);
-        self.remember_when_welcomed(&group)
+        self.open_group(|state| state.open(network::link::random_bytes(), name, Vec::new()))
     }
 
     /// Joins the group of `code`, returning once the member who sent it
     /// answered. A code for a saved group opens it at once.
     pub fn join(&self, code: &str) -> Result<LoadShareStatus, Error> {
         let code = GroupCode::decode(code).ok_or("That isn't a whole LoadShare group code. Copy the whole code and try again.")?;
-        network::firewall::allow_inbound();
-        let mut state = self.state.lock().unwrap();
-        let id = code.group_id();
-        let group = match state.settings.get().group(&id).cloned() {
-            Some(saved) => state.open(id, code.secret, saved.name, [vec![code.address], saved.addresses].concat())?,
-            None => state.open(id, code.secret, String::new(), vec![code.address])?,
-        };
-        drop(state);
-        self.remember_when_welcomed(&group)
+        self.open_group(|state| match state.settings.get().group(&code.group_id()).cloned() {
+            Some(saved) => state.open(code.secret, saved.name, [vec![code.address], saved.addresses].concat()),
+            None => state.open(code.secret, String::new(), vec![code.address]),
+        })
     }
 
     /// Opens a saved group, leaving the current one.
     pub fn connect(&self, id: &str) -> Result<LoadShareStatus, Error> {
-        network::firewall::allow_inbound();
-        let mut state = self.state.lock().unwrap();
-        let saved = state.settings.get().group(id).cloned().ok_or("That group isn't saved anymore.")?;
-        let code = GroupCode::decode(&saved.code).ok_or("The saved code is damaged. Paste a fresh one.")?;
-        let group = state.open(saved.id, code.secret, saved.name, [saved.addresses, vec![code.address]].concat())?;
-        drop(state);
-        self.remember_when_welcomed(&group)
+        self.open_group(|state| {
+            let saved = state.settings.get().group(id).cloned().ok_or("That group isn't saved anymore.")?;
+            let code = GroupCode::decode(&saved.code).ok_or("The saved code is damaged. Paste a fresh one.")?;
+            state.open(code.secret, saved.name, [saved.addresses, vec![code.address]].concat())
+        })
     }
 
-    /// Waits, without holding the state, until a join was answered; then
-    /// saves the group under its name.
-    fn remember_when_welcomed(&self, group: &Group) -> Result<LoadShareStatus, Error> {
+    /// Opens a group with `open` and waits, without holding the state, until
+    /// a join was answered; then saves the group under its name.
+    fn open_group(&self, open: impl FnOnce(&mut State) -> Result<Arc<Group>, Error>) -> Result<LoadShareStatus, Error> {
+        network::firewall::allow_inbound();
+        let group = open(&mut self.state.lock().unwrap())?;
         group.wait_until_welcomed();
         let mut state = self.state.lock().unwrap();
         if group.phase() == GroupPhase::Connected {
-            state.remember(group)?;
+            state.remember(&group)?;
         }
         Ok(state.describe())
     }
@@ -246,16 +236,16 @@ impl State {
         self.group.clone().filter(|g| g.phase() == GroupPhase::Connected).ok_or_else(|| "Connect to a group first.".into())
     }
 
-    /// Opens group `id`, leaving the current one, and reaches for members
+    /// Opens the group of `secret`, leaving the current one, and reaches for members
     /// at `addresses`. A group with no name yet is being joined.
-    fn open(&mut self, id: String, secret: [u8; 16], name: String, addresses: Vec<SocketAddrV6>) -> Result<Arc<Group>, Error> {
+    fn open(&mut self, secret: [u8; 16], name: String, addresses: Vec<SocketAddrV6>) -> Result<Arc<Group>, Error> {
         let identity = self.identity();
         let ip = network::public_ipv6().ok_or(network::NO_IPV6_HERE)?;
-        self.leave_for(Some(&id));
+        self.leave_for(Some(&code::group_id(&secret)));
         let listener = network::listen()?;
         let address = SocketAddrV6::new(ip, listener.local_addr()?.port(), 0, 0);
         let directory = Arc::new(network::directory::Ntfy::new(&secret));
-        let group = Group::open(id, secret, name, identity, listener, address, addresses, directory)?;
+        let group = Group::open(secret, name, identity, listener, address, addresses, directory)?;
         self.group = Some(group.clone());
         Ok(group)
     }
@@ -426,8 +416,7 @@ fn share_path(group: &Group, path: PathBuf) -> Result<ItemInfo, Error> {
         file_count: manifest.files.len() as u64,
         folder: path.is_dir(),
     };
-    group.shares.add(Share::new(info.clone(), manifest, sources));
-    group.share(info.clone());
+    group.share(Share::new(info.clone(), manifest, sources));
     Ok(info)
 }
 
