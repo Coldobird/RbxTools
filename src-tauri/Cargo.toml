@@ -13,7 +13,7 @@ crate-type = ["rlib"]
 [[bin]]
 name = "rbx-tools"
 path = "src/main.rs"
-# The launcher only dispatches to the library, which holds the tests.
+# The launcher only dispatches to the library; the tests are in rbx-core.
 test = false
 
 [workspace]

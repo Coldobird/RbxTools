@@ -89,6 +89,7 @@ Use role variables and selectors. Sizes below are font size/line height. Classic
 **Interaction**
 - Disabled buttons use `opacity: .62` and `cursor: not-allowed`. Enabled presses use `translateY(1px)`. The back button shifts left 2px on hover and 4px on press.
 - Keep `:focus-visible`. Buttons and links use `2px solid var(--accent)` with offset 4; text inputs show focus with their typing underline instead. Scrolling regions use offset 0 so the outline isn't clipped. Modal close uses an accent underline.
+- Hover hints (the web `title`) in the GPUI app use `ui/widgets/tooltip.rs`: body text in `#ffdac8` on `#512733` with a `2px solid #c56673` border and padding `3px 8px`, on one line.
 
 **Text input**
 - Use `.text-input` (base.css) for every text field: 50px height, padding `0 12px`, the inherited pixel font, `#ffe1ca` on `#512733`, no border, a 3px `#c56673` underline (`#ed7b80` on hover). While typing it turns `#351d28` with a 5px `#ffd0bc` underline, and invalid fields keep a 5px `#ff9485` one.

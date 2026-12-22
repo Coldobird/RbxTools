@@ -36,7 +36,7 @@ foreach ($rbxItem in @('package.json','package-lock.json','tsconfig.json','vite.
 }
 $rbxNative = Join-Path $rbxCache 'src-tauri'
 New-Item -ItemType Directory -Path $rbxNative -Force | Out-Null
-foreach ($rbxItem in @('Cargo.toml','Cargo.lock','build.rs','app.manifest','tauri.conf.json','capabilities','src','icons','core')) {
+foreach ($rbxItem in @('Cargo.toml','Cargo.lock','build.rs','app.manifest','tauri.conf.json','capabilities','src','icons','core','desktop')) {
     $rbxPath = Join-Path $rbxSource ('src-tauri\' + $rbxItem)
     if (Test-Path -LiteralPath $rbxPath) { Sync-RbxSource $rbxPath (Join-Path $rbxNative $rbxItem) }
 }

@@ -99,19 +99,19 @@ The locally built installer handles WebView2 setup if needed. GitHub distributes
 ```powershell
 npm test
 npm run build
-cargo check --manifest-path src-tauri/Cargo.toml
-cargo test --manifest-path src-tauri/Cargo.toml --lib
+cargo check --workspace --manifest-path src-tauri/Cargo.toml
+cargo test --manifest-path src-tauri/Cargo.toml -p rbx-core -p rbx-desktop
 ```
 
 The native updater tests cover version and asset selection, corrupt downloads, rollback, and a Windows process test that replaces and restarts a renamed executable. To additionally check the real public GitHub download without installing or launching it:
 
 ```powershell
-cargo test --release --manifest-path src-tauri/Cargo.toml --lib update::release::tests::live_github_download_verifies_without_installing -- --ignored --nocapture
+cargo test --release --manifest-path src-tauri/Cargo.toml -p rbx-core --lib update::release::tests::live_github_download_verifies_without_installing -- --ignored --nocapture
 ```
 
 The automated tests check the browser/desktop boundary, Steam path handling and the offline/online controls against a fake Steam. Do not test by interrupting a user's active game or Steam session.
 
-Opt-in live checks against the running Steam client (build with `cargo build --manifest-path src-tauri/Cargo.toml --example <name>`):
+Opt-in live checks against the running Steam client (build with `cargo build --manifest-path src-tauri/Cargo.toml -p rbx-core --example <name>`):
 
 - `steam_offline_smoke <steam.exe> [cycles=3] [offline_s=20]`: cycles Steam offline and online through the production controls.
 - `steam_connection_smoke <steam.exe> <events.jsonl> <seconds>`: read-only check of the status helper's timeout.
@@ -132,15 +132,22 @@ UI tests (`tests/ui/`) drive the app through `support/` page objects (`SteamyFri
 
 Desktop shell (`src-tauri/src/`): the Tauri builder, the commands the web interface calls, and add-on registration. It holds no backend logic.
 
-Native GPUI app (`src-tauri/desktop/`, the `rbx-desktop` crate, in progress on the `gpui-port` branch): the same window drawn with GPUI over `rbx-core`. `theme.rs` holds the design values as the web UI computes them, `paint.rs` draws what GPUI's styles cannot (CSS gradients, inset shadows, crisp pixel glyphs and bitmaps), and `paragraph.rs` wraps text as CSS does. It uses the Tauri build's data folders (`dev.rbxtools.desktop`) and draws the fonts from `assets/fonts/ttf`.
+Native GPUI app (`src-tauri/desktop/src/`, the `rbx-desktop` crate, in progress on the `gpui-port` branch): the same window drawn with GPUI over `rbx-core`. It uses the Tauri build's data folders (`dev.rbxtools.desktop`) and draws the fonts from `assets/fonts/ttf`.
+
+- `app/`: `RbxApp`, the root view. `window` opens it, `navigation` moves between pages and dialogs, `actions` runs what buttons start, `live` polls Steam and updates, `animation` schedules redraws, `screenshot` renders scenes to PNGs (`--features screenshot`).
+- `model/`: state without drawing, with most of the tests: `state`, `running`, `status`, `views`, `loadshare/` and the UI test view's `testview/`.
+- `design/`: the design system's values as the web UI computes them: `theme` (colors, type), `arrange` (layout shorthands), `layout` (responsive sizes), `icons`, `assets`.
+- `paint/`: what GPUI's styles cannot draw: gradients, inset shadows (`panel`), crisp pixel glyphs and bitmaps, and `paragraph`, which wraps text as CSS does.
+- `ui/`: everything on screen. `widgets/` (button, card, heading, status icon, text field, tooltip), `shell/` (sidebar, landscape, page scrollbar), `pages/`, `overlays/` (dialogs, toasts, test panel), and the shared `focus`, `hover`, `scroll` and `motion`. `tools` lists the add-ons once for the sidebar, library and headings.
+- `platform/`: Win32: file dialog, data folders, single instance, window state.
 
 Backend (`src-tauri/core/`, the `rbx-core` crate, free of any UI toolkit). The shell and its workspace share one version (`[workspace.package]` in `src-tauri/Cargo.toml`). Every operation fails with one `Error` type (`error.rs`): a kind the interface reacts to, plus a message for the user.
 
 - `app/`: `AppService` (status, network pause, restart, update) over the `SteamControl` trait, with `LocalSteam` as the real Steam; and `PreferencesStore`.
-- `addons/fast_send/`: LoadShare's `FastSendService`.
+- `addons/loadshare/`: `LoadShareService`. `network/` finds and connects computers, `transfer/` shares and downloads files, `protocol` holds their messages, `group` and `code` the group and its code.
 - `steam/`: `SteamExecutable` (a validated `steam.exe`), `SteamInstallation` (finding Steam), `WindowsPath`, `SteamProcesses`, `SteamUi` (window readiness), `SteamRestarter` with an unelevated Explorer launcher, `OfflineSwitch` over Steam's `DevTools` endpoint, and `LoginChecker` with its isolated `LoginHelper` process. Only the diagnostics examples reach it from outside, through `rbx_core::diagnostics` (`core/examples/`).
 - `update/`: `UpdateCheck`, `GitHubReleases`, `ExpectedFile` verification, `Installer`, the `StagingFolder` handoff, `UpdateHelper`, and the post-update `complete_startup`.
-- `win32.rs`, `busy_flag.rs`, `poll.rs`, `timings.rs`: shared Win32 wrappers, the "already running" guard, waiting with a deadline, and the timing log.
+- `win32.rs`, `busy_flag.rs`, `poll.rs`, `json_file.rs`, `timings.rs`: shared Win32 wrappers, the "already running" guard, waiting with a deadline, settings files, and the timing log.
 - `src-tauri/app.manifest`: runs as the current user (`asInvoker`), DPI awareness and Common Controls v6.
 - `scripts/build.ps1`: safe staging build for OneDrive/Documents folders protected by Windows.
 
