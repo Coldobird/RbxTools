@@ -4,34 +4,39 @@
 use super::RbxApp;
 #[cfg(feature = "screenshot")]
 use {
-    gpui::{prelude::*, px, size},
+    gpui::{prelude::*, px},
     std::time::Duration,
 };
 
-/// Windows gives a window placed off every display a default place, so move it
-/// out of sight, where the pointer can't hover it.
+/// Gives the window's content this size and moves it out of sight, where the pointer can't hover it.
+/// Windows would shrink a window larger than the screen; `SWP_NOSENDCHANGING` skips that step.
 #[cfg(feature = "screenshot")]
-fn move_out_of_sight(window: gpui::WindowHandle<RbxApp>, cx: &mut gpui::AsyncApp) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER};
-    let _ = window.update(cx, |app, _, _| {
-        // SAFETY: moves this process's own window; a stale handle only fails the call.
-        unsafe { SetWindowPos(app.hwnd as _, std::ptr::null_mut(), -10000, -10000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) }
-    });
+pub fn resize_out_of_sight(window: gpui::WindowHandle<RbxApp>, (width, height): (f32, f32), cx: &mut gpui::AsyncApp) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOSENDCHANGING, SWP_NOZORDER};
+    let Ok((hwnd, scale)) = window.update(cx, |app, window, _| (app.hwnd, window.scale_factor())) else { return };
+    let (mut outer, mut content) = Default::default();
+    // SAFETY: measures and moves this process's own window; a stale handle only fails the calls.
+    // Outside `update`, because Windows reports the new size to GPUI before this returns.
+    unsafe {
+        GetWindowRect(hwnd as _, &mut outer);
+        GetClientRect(hwnd as _, &mut content);
+        let frame = (outer.right - outer.left - content.right, outer.bottom - outer.top - content.bottom);
+        let (width, height) = ((width * scale).round() as i32 + frame.0, (height * scale).round() as i32 + frame.1);
+        SetWindowPos(hwnd as _, std::ptr::null_mut(), -10000, -10000, width, height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+    }
 }
 
 /// Ends the process with code 1 if anything is out of line.
 #[cfg(feature = "screenshot")]
 pub async fn check_alignment(window: gpui::WindowHandle<RbxApp>, cx: &mut gpui::AsyncApp) {
-    move_out_of_sight(window, cx);
     let passed = super::alignment::check(window, cx).await;
     std::process::exit(if passed { 0 } else { 1 });
 }
 
 /// Waits for the window to settle, then writes its frame to `path` and quits.
 #[cfg(feature = "screenshot")]
-pub async fn save_screenshot(window: gpui::WindowHandle<RbxApp>, path: std::path::PathBuf, keys: Vec<String>, (width, height): (f32, f32), cx: &mut gpui::AsyncApp) {
-    let _ = window.update(cx, |_, window, _| window.resize(size(px(width), px(height))));
-    move_out_of_sight(window, cx);
+pub async fn save_screenshot(window: gpui::WindowHandle<RbxApp>, path: std::path::PathBuf, keys: Vec<String>, size: (f32, f32), cx: &mut gpui::AsyncApp) {
+    resize_out_of_sight(window, size, cx);
     cx.background_executor().timer(Duration::from_millis(500)).await;
     for key in keys {
         // `hover:x,y` rests the pointer there; `click:x,y` also presses and releases the left button.

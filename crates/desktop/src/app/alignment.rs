@@ -1,7 +1,7 @@
 //! `--check-alignment`: measures whether icons and text look centred in the UI
 //! test view, by the pixels they draw rather than their layout boxes.
 
-use super::RbxApp;
+use super::{screenshot::resize_out_of_sight, RbxApp};
 use crate::{
     platform::window,
     ui::{mark::MARKS, tools::TOOLS},
@@ -92,7 +92,7 @@ struct Stage<'a> {
 impl Stage<'_> {
     async fn resize(&mut self, width: f32, height: f32) -> Outcome<()> {
         let wanted = size(px(width), px(height));
-        self.window.update(self.cx, |_, window, _| window.resize(wanted)).map_err(|error| error.to_string())?;
+        resize_out_of_sight(self.app, (width, height), self.cx);
         for _ in 0..100 {
             self.cx.background_executor().timer(Duration::from_millis(20)).await;
             if self.window.update(self.cx, |_, window, _| window.viewport_size() == wanted).unwrap_or(false) {
