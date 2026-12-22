@@ -19,3 +19,14 @@ opt-level = 3
 
 [profile.release.package.poly1305]
 opt-level = 3
+
+# The same for debug builds, whose tests move hundreds of MB. rbx-core holds the
+# cipher's generic code; without these, transfers run six times slower.
+[profile.dev.package.rbx-core]
+opt-level = 3
+
+[profile.dev.package.chacha20]
+opt-level = 3
+
+[profile.dev.package.poly1305]
+opt-level = 3
