@@ -11,7 +11,8 @@ name = "rbx_tools_lib"
 crate-type = ["rlib"]
 
 [[bin]]
-name = "rbx-tools"
+# "rbx-tools" is the GPUI app's binary, in the same target folder.
+name = "rbx-tools-tauri"
 path = "src/main.rs"
 # The launcher only dispatches to the library; the tests are in rbx-core.
 test = false
