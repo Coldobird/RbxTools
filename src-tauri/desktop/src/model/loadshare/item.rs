@@ -1,6 +1,6 @@
 //! One shared item's row: its action, wording and numbers.
 
-use rbx_core::addons::loadshare::{DownloadStatus, ItemStatus};
+use rbx_core::addons::loadshare::{DownloadPhase, DownloadStatus, ItemStatus};
 
 /// The action a shared item's row offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,10 +33,6 @@ pub struct ItemView<'a> {
 }
 
 impl<'a> ItemView<'a> {
-    fn phase(&self) -> Option<&'a str> {
-        self.download.map(|d| d.phase.as_str())
-    }
-
     pub fn id(&self) -> &'a str {
         self.item.map_or_else(|| self.download.unwrap().item.as_str(), |i| &i.id)
     }
@@ -50,24 +46,24 @@ impl<'a> ItemView<'a> {
     }
 
     pub fn is_running(&self) -> bool {
-        matches!(self.phase(), Some("starting" | "transferring" | "pausing"))
+        matches!(self.row_phase(), Some(DownloadPhase::Starting | DownloadPhase::Transferring | DownloadPhase::Pausing))
     }
 
-    /// The row's class: its download phase, else `mine` or `offered`.
-    pub fn row_phase(&self) -> &'a str {
-        self.phase().unwrap_or(if self.mine() { "mine" } else { "offered" })
+    /// Its download's phase; without one it's [`Self::mine`], or offered to you.
+    pub fn row_phase(&self) -> Option<DownloadPhase> {
+        self.download.map(|d| d.phase)
     }
 
     pub fn action(&self) -> Option<ItemAction> {
         if self.mine() {
             return Some(ItemAction::StopSharing);
         }
-        match self.phase() {
+        match self.row_phase() {
             None => Some(ItemAction::Download),
             // Only offered while listed: outside the group, a paused download can't resume yet.
-            Some("starting" | "transferring") => self.item.map(|_| ItemAction::Pause),
-            Some("pausing") => Some(ItemAction::Pausing),
-            Some("done") => Some(ItemAction::Show),
+            Some(DownloadPhase::Starting | DownloadPhase::Transferring) => self.item.map(|_| ItemAction::Pause),
+            Some(DownloadPhase::Pausing) => Some(ItemAction::Pausing),
+            Some(DownloadPhase::Done) => Some(ItemAction::Show),
             Some(_) => self.item.map(|_| ItemAction::Resume),
         }
     }
@@ -94,9 +90,9 @@ impl<'a> ItemView<'a> {
         if let Some(item) = self.item.filter(|i| i.mine) {
             return if item.uploads > 0 { Activity::Uploading } else { Activity::Idle };
         }
-        match self.phase() {
-            Some("starting") => Activity::Checking,
-            Some("transferring") => Activity::Downloading,
+        match self.row_phase() {
+            Some(DownloadPhase::Starting) => Activity::Checking,
+            Some(DownloadPhase::Transferring) => Activity::Downloading,
             _ => Activity::Idle,
         }
     }
@@ -119,18 +115,18 @@ impl<'a> ItemView<'a> {
         if self.mine() {
             return None;
         }
-        match self.phase()? {
-            "pausing" => Some("Pausing"),
-            "paused" => Some(if self.item.is_some() || self.offline { "Paused" } else { "No longer shared" }),
-            "done" => Some("Downloaded"),
-            "failed" => Some("Stopped"),
+        match self.row_phase()? {
+            DownloadPhase::Pausing => Some("Pausing"),
+            DownloadPhase::Paused => Some(if self.item.is_some() || self.offline { "Paused" } else { "No longer shared" }),
+            DownloadPhase::Done => Some("Downloaded"),
+            DownloadPhase::Failed => Some("Stopped"),
             _ => None,
         }
     }
 
     pub fn percent(&self) -> f64 {
         let Some(d) = self.download else { return 0. };
-        if d.phase == "done" {
+        if d.phase == DownloadPhase::Done {
             return 100.;
         }
         if d.total_bytes > 0 { (d.done_bytes as f64 / d.total_bytes as f64 * 100.).min(100.) } else { 0. }
@@ -138,23 +134,23 @@ impl<'a> ItemView<'a> {
 
     /// Bytes and percent so far, for running and paused downloads.
     pub fn progress(&self) -> Option<String> {
-        let d = self.download.filter(|d| d.phase != "done" && d.total_bytes > 0)?;
+        let d = self.download.filter(|d| d.phase != DownloadPhase::Done && d.total_bytes > 0)?;
         let bytes = format!("{} of {}", format_bytes(d.done_bytes as f64), format_bytes(d.total_bytes as f64));
-        Some(if d.phase == "starting" { bytes } else { format!("{bytes} · {:.1}%", self.percent()) })
+        Some(if d.phase == DownloadPhase::Starting { bytes } else { format!("{bytes} · {:.1}%", self.percent()) })
     }
 
     /// The meter shows while running, and for stopped downloads that got somewhere.
     pub fn shows_meter(&self) -> bool {
-        self.is_running() || self.download.is_some_and(|d| (d.phase == "paused" || d.phase == "failed") && d.done_bytes > 0)
+        self.is_running() || self.download.is_some_and(|d| (d.phase == DownloadPhase::Paused || d.phase == DownloadPhase::Failed) && d.done_bytes > 0)
     }
 
     pub fn speed(&self) -> Option<String> {
-        let d = self.download.filter(|d| d.phase == "transferring")?;
+        let d = self.download.filter(|d| d.phase == DownloadPhase::Transferring)?;
         Some(format!("{}/s", format_bytes(d.bytes_per_second)))
     }
 
     pub fn time_left(&self) -> Option<String> {
-        let d = self.download.filter(|d| d.phase == "transferring")?;
+        let d = self.download.filter(|d| d.phase == DownloadPhase::Transferring)?;
         if d.bytes_per_second < 1. {
             return Some("Estimating time left".into());
         }
@@ -162,7 +158,7 @@ impl<'a> ItemView<'a> {
     }
 
     pub fn error(&self) -> Option<String> {
-        let d = self.download.filter(|d| d.phase == "failed")?;
+        let d = self.download.filter(|d| d.phase == DownloadPhase::Failed)?;
         let reason = d.error.as_deref().unwrap_or("The download stopped.");
         Some(if self.action() == Some(ItemAction::Resume) { format!("{reason} Press Resume to get the rest.") } else { reason.to_owned() })
     }
@@ -214,9 +210,9 @@ pub mod tests {
         ItemStatus { id: id.into(), name: "Files".into(), owner: "Mina".into(), total_bytes: 100, file_count: 1, folder: false, mine, uploads }
     }
 
-    pub fn download(id: &str, phase: &str) -> DownloadStatus {
+    pub fn download(id: &str, phase: DownloadPhase) -> DownloadStatus {
         DownloadStatus {
-            item: id.into(), name: "Files".into(), owner: "Mina".into(), phase: phase.into(),
+            item: id.into(), name: "Files".into(), owner: "Mina".into(), phase,
             total_bytes: 100, done_bytes: 40, bytes_per_second: 10., file_count: 1, error: None,
         }
     }
@@ -224,7 +220,7 @@ pub mod tests {
     #[test]
     fn offers_each_item_the_one_action_its_download_allows() {
         let items = [item("offered", false, 0), item("running", false, 0), item("paused", false, 0), item("done", false, 0), item("mine", true, 2)];
-        let downloads = [download("running", "transferring"), download("paused", "paused"), download("done", "done")];
+        let downloads = [download("running", DownloadPhase::Transferring), download("paused", DownloadPhase::Paused), download("done", DownloadPhase::Done)];
         let rows: Vec<_> = item_views(&items, &downloads, false)
             .iter()
             .map(|v| (v.id().to_owned(), v.action(), v.state(), v.activity(), v.activity_label()))
@@ -240,7 +236,7 @@ pub mod tests {
 
     #[test]
     fn keeps_downloads_whose_item_is_gone_without_a_way_to_resume() {
-        let gone = [download("gone", "paused")];
+        let gone = [download("gone", DownloadPhase::Paused)];
         let view = item_views(&[], &gone, false)[0];
         assert_eq!((view.action(), view.state(), view.progress().as_deref()), (None, Some("No longer shared"), Some("40 B of 100 B · 40.0%")));
         assert_eq!(item_views(&[], &gone, true)[0].state(), Some("Paused"));

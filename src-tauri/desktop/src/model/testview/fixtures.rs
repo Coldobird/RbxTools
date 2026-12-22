@@ -41,8 +41,8 @@ pub fn loadshare(scene: &str) -> Option<rbx_core::addons::loadshare::LoadShareSt
     let item = |id: &str, name: &str, owner: &str, total_bytes, file_count, folder, mine, uploads| ItemStatus {
         id: id.into(), name: name.into(), owner: owner.into(), total_bytes, file_count, folder, mine, uploads,
     };
-    let download = |id: &str, name: &str, owner: &str, phase: &str, total_bytes, done_bytes, bytes_per_second, error: Option<&str>| DownloadStatus {
-        item: id.into(), name: name.into(), owner: owner.into(), phase: phase.into(), total_bytes, done_bytes, bytes_per_second,
+    let download = |id: &str, name: &str, owner: &str, phase, total_bytes, done_bytes, bytes_per_second, error: Option<&str>| DownloadStatus {
+        item: id.into(), name: name.into(), owner: owner.into(), phase, total_bytes, done_bytes, bytes_per_second,
         file_count: 1, error: error.map(Into::into),
     };
     let group = |phase, error: Option<&str>, uploads, items| GroupStatus {
@@ -77,10 +77,10 @@ pub fn loadshare(scene: &str) -> Option<rbx_core::addons::loadshare::LoadShareSt
                 item("ui", "Menu UI.rbxm", "DESKTOP-7Q2", 18 * MB, 1, false, true, 1),
             ]));
             status.downloads = vec![
-                download("audio", "Ambience pack", "Theo", "transferring", 2900 * MB, 1218 * MB, 23.4 * MB as f64, None),
-                download("lights", "Lighting.rbxm", "Mina", "paused", 96 * MB, 40 * MB, 0., None),
-                download("trees", "Tree models", "Theo", "done", 410 * MB, 410 * MB, 0., None),
-                download("old", "Old terrain.rbxl", "Ana", "failed", 512 * MB, 128 * MB, 0., Some("Ana left before the download finished.")),
+                download("audio", "Ambience pack", "Theo", DownloadPhase::Transferring, 2900 * MB, 1218 * MB, 23.4 * MB as f64, None),
+                download("lights", "Lighting.rbxm", "Mina", DownloadPhase::Paused, 96 * MB, 40 * MB, 0., None),
+                download("trees", "Tree models", "Theo", DownloadPhase::Done, 410 * MB, 410 * MB, 0., None),
+                download("old", "Old terrain.rbxl", "Ana", DownloadPhase::Failed, 512 * MB, 128 * MB, 0., Some("Ana left before the download finished.")),
             ];
         }
         "connected-empty" => status.group = Some(group(GroupPhase::Connected, None, 0, Vec::new())),

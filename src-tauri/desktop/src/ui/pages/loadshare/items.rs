@@ -12,6 +12,7 @@ use crate::{
     },
 };
 use gpui::{canvas, div, fill, point, prelude::*, px, size, AnyElement, Bounds, ClickEvent, Context, ElementId, ScrollHandle, SharedString};
+use rbx_core::addons::loadshare::DownloadPhase;
 
 /// An item card's padding (`.fast-send-item`), its arrow's size and its head's gap.
 pub const ITEM_PADDING: (f32, f32) = (14., 18.);
@@ -113,7 +114,7 @@ pub fn item_row(app: &RbxApp, view: &ItemView, cx: &mut Context<RbxApp>) -> AnyE
     let phase = view.row_phase();
     let colours = ink_of(view);
     let backdrop = Backdrop::new(card_fill());
-    let border = if phase == "failed" { 0xff9485 } else { 0xce6971 };
+    let border = if phase == Some(DownloadPhase::Failed) { 0xff9485 } else { 0xce6971 };
     let name = div()
         .flex()
         .items_center()
@@ -123,14 +124,14 @@ pub fn item_row(app: &RbxApp, view: &ItemView, cx: &mut Context<RbxApp>) -> AnyE
         .children(view.item.is_some_and(|i| i.folder).then(|| label_icon(icons::FOLDER, 16.)))
         .child(div().min_w(px(0.)).truncate().child(view.name().to_owned()));
     let state_ink = match phase {
-        "paused" => 0xf0c7bb,
-        "failed" => 0xffb5a1,
+        Some(DownloadPhase::Paused) => 0xf0c7bb,
+        Some(DownloadPhase::Failed) => 0xffb5a1,
         _ => colours.ink,
     };
     let state = view.state().map(|words| {
         let glyph = match phase {
-            "done" => Some(icons::CHECK),
-            "failed" => Some(icons::ALERT),
+            Some(DownloadPhase::Done) => Some(icons::CHECK),
+            Some(DownloadPhase::Failed) => Some(icons::ALERT),
             _ => None,
         };
         div().flex().items_center().gap(px(8.)).text_color(color(state_ink)).children(glyph.map(|g| current_icon(g, 18.))).child(paragraph(words))
@@ -199,10 +200,10 @@ pub fn direction(view: &ItemView, c: &Ink) -> impl IntoElement {
     let inset = |dy: f32, spread: f32, ink: u32| Shadow { dx: 0., dy, spread, color: color(ink) };
     let (ink, background, insets): (u32, u32, Vec<Shadow>) = match (phase, activity) {
         (_, Activity::Idle) if view.mine() => (c.ink, 0x59303a, vec![inset(0., 2., c.shade)]),
-        ("pausing" | "paused", _) => (0xffd294, 0x384031, vec![inset(-4., 0., 0xf3c08b)]),
-        ("done", _) => (0xe2efc7, 0x384031, vec![inset(0., 3., c.fill)]),
-        ("failed", _) => (0xff9485, 0x384031, vec![inset(0., 3., 0xff9485)]),
-        ("offered", _) => (c.shade, 0x351d28, vec![]),
+        (Some(DownloadPhase::Pausing | DownloadPhase::Paused), _) => (0xffd294, 0x384031, vec![inset(-4., 0., 0xf3c08b)]),
+        (Some(DownloadPhase::Done), _) => (0xe2efc7, 0x384031, vec![inset(0., 3., c.fill)]),
+        (Some(DownloadPhase::Failed), _) => (0xff9485, 0x384031, vec![inset(0., 3., 0xff9485)]),
+        (None, _) if !view.mine() => (c.shade, 0x351d28, vec![]),
         (_, Activity::Checking) => (0x384031, 0xffd294, vec![inset(0., 2., c.shade)]),
         _ => (0x351d28, c.fill, vec![inset(3., 0., c.ink), inset(-3., 0., c.shade)]),
     };
@@ -218,10 +219,10 @@ pub fn direction(view: &ItemView, c: &Ink) -> impl IntoElement {
 }
 
 /// The progress meter: striped segments over the item's colour, a glint while it moves.
-pub fn meter(view: &ItemView, c: &Ink, phase: &str) -> impl IntoElement {
-    let (fill_ink, shade, glint) = if phase == "paused" || phase == "failed" { (0xd6a99f, 0xbf898a, 0xf0c7bb) } else { (c.fill, c.shade, c.ink) };
+pub fn meter(view: &ItemView, c: &Ink, phase: Option<DownloadPhase>) -> impl IntoElement {
+    let (fill_ink, shade, glint) = if matches!(phase, Some(DownloadPhase::Paused | DownloadPhase::Failed)) { (0xd6a99f, 0xbf898a, 0xf0c7bb) } else { (c.fill, c.shade, c.ink) };
     let percent = view.percent() as f32;
-    let moving = phase == "transferring";
+    let moving = phase == Some(DownloadPhase::Transferring);
     let bar = canvas(|_, _, _| {}, move |bounds, _, window, _| {
         let width = bounds.size.width * (percent / 100.);
         if width <= px(0.) {

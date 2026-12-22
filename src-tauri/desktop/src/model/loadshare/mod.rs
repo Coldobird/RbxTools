@@ -4,7 +4,7 @@ mod item;
 
 pub use item::{item_views, items_note, Activity, ItemAction, ItemView};
 use rbx_core::{
-    addons::loadshare::{GroupPhase, GroupStatus, LoadShareService, LoadShareStatus},
+    addons::loadshare::{DownloadPhase, GroupPhase, GroupStatus, LoadShareService, LoadShareStatus},
     Error,
 };
 
@@ -298,7 +298,7 @@ impl LoadShareState {
     /// What leaving the current group interrupts, or None if nothing.
     fn leave_effects(&self) -> Option<String> {
         let group = self.status.group.as_ref()?;
-        let downloading = self.status.downloads.iter().filter(|d| d.phase == "starting" || d.phase == "transferring").count();
+        let downloading = self.status.downloads.iter().filter(|d| matches!(d.phase, DownloadPhase::Starting | DownloadPhase::Transferring)).count();
         let mut effects = Vec::new();
         if downloading > 0 {
             let pause = if downloading == 1 { "download pauses".to_owned() } else { format!("{downloading} downloads pause") };
@@ -415,7 +415,7 @@ mod tests {
 
     #[test]
     fn asks_before_leaving_a_group_would_interrupt_downloads() {
-        let mut state = in_group(group(1, Vec::new()), vec![download("i", "transferring")]);
+        let mut state = in_group(group(1, Vec::new()), vec![download("i", DownloadPhase::Transferring)]);
         assert_eq!(state.disconnect(), None);
         let message = &state.confirm.as_ref().unwrap().message;
         assert!(message.contains("Your download pauses") && message.contains("Downloads from you stop"));

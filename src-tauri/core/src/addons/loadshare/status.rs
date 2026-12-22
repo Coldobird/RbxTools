@@ -1,6 +1,6 @@
 //! What the interface shows of LoadShare, as one reading.
 
-use super::GroupPhase;
+use super::{DownloadPhase, GroupPhase};
 use serde::Serialize;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -68,8 +68,7 @@ pub struct DownloadStatus {
     pub item: String,
     pub name: String,
     pub owner: String,
-    /// `starting`, `transferring`, `pausing`, `paused`, `done` or `failed`.
-    pub phase: String,
+    pub phase: DownloadPhase,
     pub total_bytes: u64,
     pub done_bytes: u64,
     pub bytes_per_second: f64,

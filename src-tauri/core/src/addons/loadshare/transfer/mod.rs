@@ -14,13 +14,15 @@ use std::sync::Mutex;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum TransferPhase {
+pub enum DownloadPhase {
     /// Connecting and checking which parts are already saved.
     Starting,
     Transferring,
+    /// Paused by the user, until its links close; only the status says it.
+    Pausing,
+    Paused,
     Done,
     Failed,
-    Paused,
 }
 
 pub struct Transfer {
@@ -28,7 +30,7 @@ pub struct Transfer {
     done: AtomicU64,
     files: AtomicU64,
     paused: AtomicBool,
-    phase: Mutex<TransferPhase>,
+    phase: Mutex<DownloadPhase>,
     error: Mutex<Option<String>>,
 }
 
@@ -39,7 +41,7 @@ impl Transfer {
             done: AtomicU64::new(0),
             files: AtomicU64::new(0),
             paused: AtomicBool::new(false),
-            phase: Mutex::new(TransferPhase::Starting),
+            phase: Mutex::new(DownloadPhase::Starting),
             error: Mutex::new(None),
         }
     }
@@ -50,8 +52,8 @@ impl Transfer {
         self.done.store(already_done, Ordering::Relaxed);
         self.files.store(files, Ordering::Relaxed);
         let mut phase = self.phase.lock().unwrap();
-        if *phase == TransferPhase::Starting {
-            *phase = TransferPhase::Transferring;
+        if *phase == DownloadPhase::Starting {
+            *phase = DownloadPhase::Transferring;
         }
     }
 
@@ -71,12 +73,12 @@ impl Transfer {
         self.files.load(Ordering::Relaxed)
     }
 
-    pub fn phase(&self) -> TransferPhase {
+    pub fn phase(&self) -> DownloadPhase {
         *self.phase.lock().unwrap()
     }
 
     pub fn is_active(&self) -> bool {
-        matches!(self.phase(), TransferPhase::Starting | TransferPhase::Transferring)
+        matches!(self.phase(), DownloadPhase::Starting | DownloadPhase::Transferring)
     }
 
     pub fn error(&self) -> Option<String> {
@@ -103,15 +105,15 @@ impl Transfer {
     /// Records how the transfer ended. Only the first outcome counts.
     pub fn finish(&self, result: io::Result<()>) {
         let mut phase = self.phase.lock().unwrap();
-        if !matches!(*phase, TransferPhase::Starting | TransferPhase::Transferring) {
+        if !matches!(*phase, DownloadPhase::Starting | DownloadPhase::Transferring) {
             return;
         }
         *phase = match result {
-            Ok(()) => TransferPhase::Done,
-            Err(_) if self.is_paused() => TransferPhase::Paused,
+            Ok(()) => DownloadPhase::Done,
+            Err(_) if self.is_paused() => DownloadPhase::Paused,
             Err(error) => {
                 *self.error.lock().unwrap() = Some(describe(&error));
-                TransferPhase::Failed
+                DownloadPhase::Failed
             }
         };
     }

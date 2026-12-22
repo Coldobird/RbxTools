@@ -17,7 +17,7 @@ use crate::{
 };
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, ScrollHandle, SharedString, Stateful, Task, Window};
 use items::{GLINT_STEP_MS, ITEM_PADDING};
-use rbx_core::addons::loadshare::{GroupPhase, GroupStatus};
+use rbx_core::addons::loadshare::{DownloadPhase, GroupPhase, GroupStatus};
 
 /// Which field takes focus at the next frame.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -82,7 +82,7 @@ impl LoadShare {
         let state = &self.state;
         let group = state.status.group.as_ref();
         let chase = state.busy() || group.is_some_and(|g| g.phase == GroupPhase::Connecting);
-        let glint = group.is_some() && state.status.downloads.iter().any(|d| d.phase == "transferring");
+        let glint = group.is_some() && state.status.downloads.iter().any(|d| d.phase == DownloadPhase::Transferring);
         chase.then(|| next(CHASE_STEP_MS)).into_iter().chain(glint.then(|| next(GLINT_STEP_MS))).min()
     }
 

@@ -20,6 +20,7 @@ mod transfer;
 use crate::Error;
 use code::GroupCode;
 pub use group::GroupPhase;
+pub use transfer::DownloadPhase;
 pub use status::{DownloadStatus, LoadShareStatus, GroupEntry, GroupStatus, ItemStatus, MemberStatus};
 use group::{Group, Identity};
 use protocol::{tidy_name, ItemInfo, MemberInfo, NAME_LIMIT};
@@ -29,7 +30,7 @@ use std::net::SocketAddrV6;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use transfer::{download::Download, manifest::Manifest, speed::Speed, upload::Share, TransferPhase};
+use transfer::{download::Download, manifest::Manifest, speed::Speed, upload::Share};
 
 /// The most members a saved group remembers.
 const MEMBER_LIMIT: usize = 32;
@@ -171,7 +172,7 @@ impl LoadShareService {
                         || d.name != info.name
                         || items.iter().any(|i| i.id == d.item)
                         || d.is_active()
-                        || d.transfer().phase() == TransferPhase::Done
+                        || d.transfer().phase() == DownloadPhase::Done
                 });
                 let download = Download::new(info.id.clone(), group.id.clone(), info.name.clone(), owner, state.save_folder());
                 state.downloads.push(download.clone());
@@ -380,12 +381,11 @@ impl State {
         let transfer = download.transfer();
         let phase = transfer.phase();
         let done = transfer.done();
-        let phase_name = if transfer.is_active() && transfer.is_paused() { "pausing".into() } else { kebab(phase) };
         DownloadStatus {
             item: download.item.clone(),
             name: download.name.clone(),
             owner: download.owner.clone(),
-            phase: phase_name,
+            phase: if transfer.is_active() && transfer.is_paused() { DownloadPhase::Pausing } else { phase },
             total_bytes: transfer.total(),
             done_bytes: done,
             bytes_per_second: self.speed(&download.item, done, phase),
@@ -395,8 +395,8 @@ impl State {
     }
 
     /// Bytes per second while transferring, averaged over about half a minute.
-    fn speed(&mut self, key: &str, done: u64, phase: TransferPhase) -> f64 {
-        if phase != TransferPhase::Transferring {
+    fn speed(&mut self, key: &str, done: u64, phase: DownloadPhase) -> f64 {
+        if phase != DownloadPhase::Transferring {
             self.speeds.remove(key);
             return 0.0;
         }
@@ -418,10 +418,6 @@ fn clean_name(name: &str, missing: &str) -> Result<String, Error> {
         return Err(format!("Keep names to {NAME_LIMIT} characters or fewer.").into());
     }
     Ok(name)
-}
-
-fn kebab(value: impl serde::Serialize) -> String {
-    serde_json::to_value(value).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default()
 }
 
 /// Lists `path` for the group as one item.

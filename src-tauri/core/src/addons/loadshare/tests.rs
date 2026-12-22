@@ -105,8 +105,8 @@ fn members_see_each_other_and_download_straight_from_the_sharer() {
     let first = download(&kit, &shared, saves.path());
     let second = download(&kit, &from_mina, saves.path());
     wait_until("both downloads", || !first.is_active() && !second.is_active());
-    assert_eq!(first.transfer().phase(), TransferPhase::Done, "{:?}", first.transfer().error());
-    assert_eq!(second.transfer().phase(), TransferPhase::Done, "{:?}", second.transfer().error());
+    assert_eq!(first.transfer().phase(), DownloadPhase::Done, "{:?}", first.transfer().error());
+    assert_eq!(second.transfer().phase(), DownloadPhase::Done, "{:?}", second.transfer().error());
     assert_eq!(fs::read(saves.path().join("game/big.bin")).unwrap(), big);
     assert_eq!(fs::read(saves.path().join("game/saves/empty.dat")).unwrap(), b"");
     assert_eq!(fs::read(saves.path().join("photo.png")).unwrap(), b"picture");
@@ -121,7 +121,7 @@ fn members_see_each_other_and_download_straight_from_the_sharer() {
     wait_until("the new item", || kit.items().len() == 2);
     let clash = download(&kit, &same_name, saves.path());
     wait_until("the clash", || !clash.is_active());
-    assert_eq!(clash.transfer().phase(), TransferPhase::Failed);
+    assert_eq!(clash.transfer().phase(), DownloadPhase::Failed);
     assert_eq!(fs::read(saves.path().join("photo.png")).unwrap(), b"picture");
 
     // Mina's photo changed after sharing, so it isn't served and stops being shared.
@@ -151,14 +151,14 @@ fn a_paused_download_resumes_without_starting_over() {
     wait_until("some progress", || paused.transfer().done() > 0);
     paused.pause();
     wait_until("the pause", || !paused.is_active());
-    assert_eq!(paused.transfer().phase(), TransferPhase::Paused);
+    assert_eq!(paused.transfer().phase(), DownloadPhase::Paused);
     let kept = paused.transfer().done();
 
     paused.start(sharer(&kit, &item), kit.secret);
-    wait_until("the resume to check saved parts", || paused.transfer().phase() != TransferPhase::Starting);
+    wait_until("the resume to check saved parts", || paused.transfer().phase() != DownloadPhase::Starting);
     assert!(paused.transfer().done() >= kept, "the resume started over");
     wait_until("the resumed download", || !paused.is_active());
-    assert_eq!(paused.transfer().phase(), TransferPhase::Done, "{:?}", paused.transfer().error());
+    assert_eq!(paused.transfer().phase(), DownloadPhase::Done, "{:?}", paused.transfer().error());
     assert_eq!(fs::read(saves.path().join("big.bin")).unwrap(), data);
 
     // Deleting a paused download's files starts it over, never leaving gaps.
@@ -170,7 +170,7 @@ fn a_paused_download_resumes_without_starting_over() {
     fs::remove_file(fresh.path().join("big.bin")).unwrap();
     again.start(sharer(&kit, &item), kit.secret);
     wait_until("the fresh download", || !again.is_active());
-    assert_eq!(again.transfer().phase(), TransferPhase::Done, "{:?}", again.transfer().error());
+    assert_eq!(again.transfer().phase(), DownloadPhase::Done, "{:?}", again.transfer().error());
     assert_eq!(fs::read(fresh.path().join("big.bin")).unwrap(), data);
 }
 
@@ -210,7 +210,7 @@ fn leaving_ends_your_shares() {
     wait_until("some progress", || download.transfer().done() > 0);
     bea.leave();
     wait_until("the download to stop", || !download.is_active());
-    assert_eq!(download.transfer().phase(), TransferPhase::Failed);
+    assert_eq!(download.transfer().phase(), DownloadPhase::Failed);
     assert!(download.transfer().done() < download.transfer().total());
 }
 
@@ -232,7 +232,7 @@ fn the_group_goes_on_without_whoever_created_it() {
     wait_until("Mina to leave", || bea.members().len() == 2 && kit.members().len() == 2);
     assert_eq!(kit.phase(), GroupPhase::Connected);
     wait_until("the download", || !download.is_active());
-    assert_eq!(download.transfer().phase(), TransferPhase::Done, "{:?}", download.transfer().error());
+    assert_eq!(download.transfer().phase(), DownloadPhase::Done, "{:?}", download.transfer().error());
     assert_eq!(fs::read(saves.path().join("big.bin")).unwrap(), data);
 
     // Sharing goes on, and Mina finds everyone again where she met them.
