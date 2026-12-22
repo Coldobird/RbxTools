@@ -5,4 +5,4 @@ mod addons;
 mod app;
 
 pub use app::run;
-pub use rbx_core::{diagnostics, run_helper_from_args, Error};
+pub use rbx_core::run_helper_from_args;

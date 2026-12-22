@@ -1,6 +1,6 @@
 //! The Tauri application: window, plugins, commands, and shutdown.
 
-mod commands;
+pub(crate) mod commands;
 
 use crate::addons;
 use rbx_core::app::{AppService, LocalSteam, PreferencesStore};

@@ -1,5 +1,6 @@
 //! The LoadShare commands the interface can invoke.
 
+use crate::app::commands::blocking;
 use rbx_core::addons::loadshare::{LoadShareService, LoadShareStatus};
 use rbx_core::Error;
 use tauri::{AppHandle, Manager};
@@ -72,10 +73,4 @@ pub async fn fast_send_show_download(item: String, app: AppHandle) -> Result<(),
 #[tauri::command]
 pub async fn fast_send_status(app: AppHandle) -> Result<LoadShareStatus, Error> {
     blocking(move || Ok(app.state::<LoadShareService>().status())).await
-}
-
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, Error> + Send + 'static) -> Result<T, Error> {
-    tauri::async_runtime::spawn_blocking(work)
-        .await
-        .map_err(|e| Error::from(format!("Background task failed: {e}")))?
 }

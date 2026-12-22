@@ -61,7 +61,8 @@ pub async fn log_timing(name: String, at: f64, duration: Option<f64>, detail: Op
     );
 }
 
-async fn blocking<T: Send + 'static>(
+/// Runs `work` where it may block, off the async runtime.
+pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, Error> + Send + 'static,
 ) -> Result<T, Error> {
     tauri::async_runtime::spawn_blocking(work)
