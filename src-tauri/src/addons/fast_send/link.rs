@@ -74,7 +74,11 @@ impl SecureLink {
         stream.write_all(&reply)?;
 
         let mut answer = [0u8; 32];
-        stream.read_exact(&mut answer)?;
+        // A listener that doesn't know the secret hangs up instead of answering.
+        stream.read_exact(&mut answer).map_err(|error| match error.kind() {
+            io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted => denied(),
+            _ => error,
+        })?;
         if answer != proof(b"host", secret, &listener_nonce, &connector_nonce) {
             return Err(denied());
         }
@@ -249,6 +253,6 @@ mod tests {
     fn a_wrong_secret_is_refused() {
         let (host, joiner) = pair([1; 16], [2; 16]);
         assert!(host.is_err());
-        assert!(joiner.is_err());
+        assert_eq!(joiner.err().unwrap().to_string(), "The group code did not match.");
     }
 }

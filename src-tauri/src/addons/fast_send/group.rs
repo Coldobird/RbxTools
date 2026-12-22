@@ -10,6 +10,7 @@ use super::directory::{Directory, Listing};
 use super::link::{LinkWriter, SecureLink, SILENCE_LIMIT};
 use super::net::{self, Target};
 use super::protocol::{clip_name, Hello, ItemInfo, MemberInfo, Mesh, Upload};
+use super::transfer::describe;
 use super::upload::Shares;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
@@ -298,7 +299,7 @@ impl Group {
         thread::spawn(move || {
             let result = this.reach(address);
             if let Err(error) = result {
-                this.join_error.lock().unwrap().get_or_insert(error.to_string());
+                this.join_error.lock().unwrap().get_or_insert(describe(&error));
             }
             this.dialing.lock().unwrap().remove(&address);
             this.fail_if_nobody_answered();
