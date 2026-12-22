@@ -42,24 +42,25 @@ foreach ($rbxItem in @('Cargo.toml','Cargo.lock','build.rs','app.manifest','taur
 }
 Push-Location $rbxCache
 try {
-    $rbxDependencyMarker = Join-Path $rbxCache '.dependency-hash'
-    $rbxDependencyHash = (Get-FileHash -LiteralPath 'package-lock.json').Hash + ':' +
-        (& node -p 'JSON.stringify([process.versions.modules,process.platform,process.arch])')
-    if (-not (Test-Path -LiteralPath $rbxDependencyMarker) -or
-        (Get-Content -LiteralPath $rbxDependencyMarker -Raw).Trim() -ne $rbxDependencyHash -or
-        -not (Test-Path -LiteralPath 'node_modules\@tauri-apps\cli\tauri.js') -or
-        -not (Test-Path -LiteralPath 'node_modules\.bin\vite.cmd')) {
-        & npm.cmd ci --no-audit --no-fund
-        if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
-        Set-Content -LiteralPath $rbxDependencyMarker -Value $rbxDependencyHash
-    } else {
-        Write-Host 'Dependencies are up to date.'
-    }
-    & npm.cmd run icons
-    if ($LASTEXITCODE -ne 0) { throw 'Icon generation failed.' }
     switch ($Mode) {
         'dev' { & npm.cmd run desktop }
         'check' {
+            # The React code and the Tauri shell need npm packages; the GPUI app does not.
+            $rbxDependencyMarker = Join-Path $rbxCache '.dependency-hash'
+            $rbxDependencyHash = (Get-FileHash -LiteralPath 'package-lock.json').Hash + ':' +
+                (& node -p 'JSON.stringify([process.versions.modules,process.platform,process.arch])')
+            if (-not (Test-Path -LiteralPath $rbxDependencyMarker) -or
+                (Get-Content -LiteralPath $rbxDependencyMarker -Raw).Trim() -ne $rbxDependencyHash -or
+                -not (Test-Path -LiteralPath 'node_modules\@tauri-apps\cli\tauri.js') -or
+                -not (Test-Path -LiteralPath 'node_modules\.bin\vite.cmd')) {
+                & npm.cmd ci --no-audit --no-fund
+                if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
+                Set-Content -LiteralPath $rbxDependencyMarker -Value $rbxDependencyHash
+            } else {
+                Write-Host 'Dependencies are up to date.'
+            }
+            & npm.cmd run icons
+            if ($LASTEXITCODE -ne 0) { throw 'Icon generation failed.' }
             & npm.cmd run build
             if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed.' }
             & npm.cmd test
@@ -69,14 +70,7 @@ try {
         'build' {
             & npm.cmd run desktop:build
             if ($LASTEXITCODE -ne 0) { throw 'Desktop build failed.' }
-            $rbxRelease = Join-Path $rbxCache 'release'
-            New-Item -ItemType Directory -Path $rbxRelease -Force | Out-Null
-            Copy-Item -LiteralPath 'src-tauri\target\release\rbx-tools.exe' -Destination (Join-Path $rbxRelease 'RBX-Tools.exe') -Force
-            $rbxVersion = (Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json).version
-            $rbxInstaller = Get-ChildItem 'src-tauri\target\release\bundle\nsis' -Filter "*_$($rbxVersion)_*-setup.exe" |
-                Sort-Object LastWriteTime -Descending | Select-Object -First 1
-            if ($rbxInstaller) { Copy-Item -LiteralPath $rbxInstaller.FullName -Destination (Join-Path $rbxRelease 'RBX-Tools-Setup.exe') -Force }
-            Write-Host "Ready: $rbxRelease"
+            Write-Host "Ready: $(Join-Path $rbxCache 'release')"
         }
     }
     if ($LASTEXITCODE -ne 0) { throw "$Mode failed ($LASTEXITCODE)." }
