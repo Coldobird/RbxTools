@@ -4,7 +4,7 @@ members = ["crates/*"]
 
 # The one app version; every crate shares it, and releases are named after it.
 [workspace.package]
-version = "0.2.49"
+version = "0.3.0"
 
 [profile.release]
 # Smallest code: about 1 MB less than "s" for the same startup time.
