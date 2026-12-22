@@ -1,88 +1,44 @@
-# RBX Cartridge (active UI font)
+# RBX Cartridge
 
-An original pixel alphabet drawn as explicit grids in
-`scripts/build-cartridge-font.py`. It reads no existing font and does not reuse
-Press Start 2P outlines, spacing tables, or hint programs. Capitals are seven
-pixels high, lowercase has a five-pixel x-height, and narrow letters have their
-own widths. A one-pixel gap separates letters before optical pair adjustments;
-digits keep equal widths.
+An original pixel alphabet drawn as explicit grids in `scripts/fonts/cartridge.py`.
+It reads no existing font. Capitals are seven pixels high, lowercase has a
+five-pixel x-height, and narrow letters have their own widths. A one-pixel gap
+separates letters before pair adjustments; digits keep equal widths.
 
-Regular (400), Semibold (600), and Bold (700) are separate font files with
-distinct pixel outlines. The heavier weights expand stems while preserving
-counter spaces. Pair spacing is stored in the GPOS kern feature and enabled
-with `font-kerning: normal`. CSS currently applies semibold to the brand,
-page/dialog titles, and card titles. Weights 600/700 are reserved for roles at 16px
-and above: 8px actions, navigation, setting labels, and body copy use regular
-to keep their small counters legible. The compact 8px brand also uses regular.
-Headings and controls use zero
-extra tracking so their font-level pair spacing remains effective.
+The app embeds six faces. Show each one only at its native size, or a whole
+multiple of it, so design pixels land on screen pixels.
 
-The font contains 104 glyphs covering printable ASCII, smart quotes, dashes,
-ellipsis, and middle dot. Unmodified Press Start 2P is retained as a fallback
-for other scripts and accented characters. The sidebar and Settings version text
-use the original cartridge font at 8px.
+| File | Family | Native size | Used for |
+|---|---|---|---|
+| `rbx-cartridge.ttf` | RBX Cartridge | 8px | the sidebar version |
+| `rbx-cartridge-tracked.ttf` | RBX Cartridge Tracked | 8px | dialog footnotes |
+| `rbx-cartridge-10-tracked.ttf` | RBX Cartridge 10 Tracked | 10px | body text and controls |
+| `rbx-cartridge-10-semibold-tracked.ttf` | RBX Cartridge 10 Tracked | 10px | field and setting labels |
+| `rbx-cartridge-18-semibold.ttf` | RBX Cartridge 18 | 18px | card and dialog titles, brand |
+| `rbx-cartridge-26-semibold.ttf` | RBX Cartridge 26 | 26px | page titles |
 
-Rebuild with `python scripts/build-cartridge-font.py` (requires fonttools and
-brotli). Its validation checks printable ASCII coverage, digit widths, and
-pixel-grid coordinates. The checked-in WOFF2 is used directly by normal builds.
-Use 8, 16, or 24px to preserve the native grid at 100% zoom.
+- **Larger sizes** are drawn in `scripts/fonts/cartridge_large.py`. The 10px
+  alphabet has its own nine-row capitals and six-row lowercase bodies. The 18 and
+  26px letters extend stem rows and keep uniform 2 and 3px strokes, which avoids
+  uneven fractional scaling.
+- **Semibold** has its own outlines: stems widen while counters stay open.
+- **Kerning** is in the GPOS `kern` feature, which `design/theme.rs` turns on.
+- **"Tracked" faces** are one pixel wider per letter, because GPUI has no letter-spacing.
 
-## Additional native sizes: 10, 18, and 26px
+The fonts hold 104 glyphs: printable ASCII, smart quotes, dashes, ellipsis and
+middle dot. Other letters, such as accents, show in a system font.
 
-The UI uses 10/18/26px by default. In UI test view, **Text sizes** switches
-between this set and the preserved 8/16/24px scale. Exiting test view returns
-to 10/18/26px.
+## Rebuilding
 
-The additional families are `RBX Cartridge 10`, `RBX Cartridge 18`, and
-`RBX Cartridge 26`, each with separate 400/600/700 files. Use each family at
-the exact matching CSS size (or an integer multiple). The 10px alphabet is
-redrawn with nine-row capitals and six-row lowercase bodies; 18/26px letters
-extend stem rows while retaining uniform 2/3px strokes. This avoids uneven
-fractional scaling of the original alphabet. Heavier weights duplicate
-columns while preserving blank counters. Small UI roles still use regular.
+The TTF files are checked in, so app builds don't need Python. After changing a
+glyph, run:
 
-Rebuild with `python scripts/build-cartridge-optical-fonts.py`. This writes
-only the nine additional WOFF2 files. It validates shared glyph coverage,
-weight metadata, whole-pixel coordinates and advances, distinct weights,
-and enclosed counter preservation. Preview at 100% zoom; OS/browser scaling
-can still resample any pixel font. The original font binaries are preserved.
+```powershell
+python -m pip install fonttools
+python scripts/fonts/build.py
+```
 
-## Earlier RBX Pixel experiment (not used by the UI)
-
-A locally modified, proportional-spacing derivative of Press Start 2P, licensed
-under SIL OFL 1.1 (see OFL.txt). The derivative uses a new family and PostScript
-name to respect the original font's Reserved Font Name.
-
-The original square-pixel outlines are preserved. Non-mark glyphs are shifted
-to remove surplus left bearings and given one design pixel of trailing space.
-Narrow punctuation no longer occupies a full letter cell. Spaces use half an
-em; digits retain the original tabular widths. Selected Latin pairs receive
-one design pixel of kerning only where their row outlines retain at least one
-pixel of separation. All five original language subsets remain bundled.
-
-Point order and composite structure are preserved when translating glyphs.
-Simple glyphs use direct grid-snapping hints rather than optical autohints.
-The gasp table requests grid fitting without
-grayscale smoothing through 24 ppem. UI sizes follow the original 8-pixel em
-(8, 16, 24 CSS pixels) and text avoids fractional vertical transforms. This
-targets crisp rendering at 100% zoom; browser/OS scaling can resample pixels.
-
-Transparent text wrappers also threshold their alpha through an SVG filter,
-because Chromium may smooth font edges regardless of the gasp request. This
-keeps the font's color and makes its edge pixels fully on or off.
-
-RBX Micro is a separate, original 3x5-pixel alphabet retained as an unused
-asset. Rebuild it with `python scripts/build-micro-font.py`. Its glyph source
-is in the generator; it is not a scaled-down derivative of the larger font.
-
-Regenerate with `python scripts/build-pixel-font.py` after `npm ci` and
-`python -m pip install fonttools==4.66.1 brotli==1.2.0`. Generated WOFF2 files are
-checked in, so normal application builds do not require Python. The script
-also copies the original license to public/fonts/OFL.txt for distribution.
-
-## TrueType copies for the native app
-
-The GPUI app cannot load WOFF2, and GPUI has no letter-spacing. After changing
-any WOFF2 font, run `python scripts/build-gpui-fonts.py`: it writes TrueType
-copies to `ttf/`, plus "Tracked" families of the 8 and 10px regular faces with
-every advance one pixel wider (the 1px tracking of body text).
+It draws every size in regular, semibold and bold, checks glyph coverage, digit
+widths, whole-pixel outlines and open counters, then writes the six faces here.
+To use another face, add it to `build.py`, to `crates/desktop/build.rs` and to
+`Type` in `crates/desktop/src/design/theme.rs`.
