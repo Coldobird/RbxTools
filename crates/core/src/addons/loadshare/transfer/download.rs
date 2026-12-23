@@ -2,13 +2,13 @@
 //! over parallel encrypted links. Pausing keeps what arrived; downloading
 //! again later asks only for the missing chunks.
 
-use crate::addons::loadshare::network::link::{random_bytes, LinkReader, SILENCE_LIMIT};
+use crate::addons::loadshare::network::link::{random_bytes, LinkReader, MANIFEST_LIMIT, SILENCE_LIMIT};
 use super::manifest::CHUNK_SIZE;
 use crate::addons::loadshare::network::{self, Sockets, Target};
-use crate::addons::loadshare::protocol::{Hello, Need, Upload};
+use crate::addons::loadshare::protocol::{Hello, ItemInfo, Need, Upload};
 use super::receiver::Incoming;
 use super::Transfer;
-use super::upload::{END_OF_CHUNKS, FRAME_HEADER};
+use super::upload::{END_OF_CHUNKS, FILES_CHANGED, FRAME_HEADER};
 use std::io;
 use std::net::SocketAddrV6;
 use std::path::{Path, PathBuf};
@@ -21,9 +21,10 @@ const LINKS: usize = 8;
 const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(2);
 
 pub struct Download {
-    pub item: String,
+    /// The item as it was listed when the user chose it.
+    pub item: ItemInfo,
     pub group: String,
-    pub name: String,
+    /// The name of the member sharing it.
     pub owner: String,
     /// Where it saves, kept for resumes even if the save folder changes.
     folder: PathBuf,
@@ -35,8 +36,8 @@ pub struct Download {
 }
 
 impl Download {
-    pub fn new(item: String, group: String, name: String, owner: String, folder: PathBuf) -> Arc<Self> {
-        Arc::new(Self { item, group, name, owner, folder, transfer: Mutex::default(), sockets: Mutex::default(), run: Mutex::default() })
+    pub fn new(item: ItemInfo, group: String, owner: String, folder: PathBuf) -> Arc<Self> {
+        Arc::new(Self { item, group, owner, folder, transfer: Mutex::default(), sockets: Mutex::default(), run: Mutex::default() })
     }
 
     pub fn folder(&self) -> &Path {
@@ -79,34 +80,45 @@ impl Download {
 
     fn run(&self, address: SocketAddrV6, secret: [u8; 16], transfer: &Arc<Transfer>, sockets: &Sockets) -> io::Result<()> {
         let session = u64::from_le_bytes(random_bytes::<8>());
-        let hello = |index| Hello::Download { item: self.item.clone(), session, index, links: LINKS };
+        let hello = |index| Hello::Download { item: self.item.id.clone(), session, index, links: LINKS };
         let first = network::open(address, &secret, &hello(0), Target::Sharer)?;
         sockets.track(first.stream());
         transfer.check_paused()?;
         let (mut writer, mut reader) = first.split();
         reader.set_read_timeout(Some(SILENCE_LIMIT))?;
+        reader.set_frame_limit(MANIFEST_LIMIT);
         let manifest = match reader.recv_json::<Upload>()? {
             Upload::Offer { manifest } => manifest,
             Upload::Gone => return Err(io::Error::other(format!("{} stopped sharing this.", self.owner))),
             Upload::Changed => {
-                return Err(io::Error::other(format!("{}'s files changed after sharing, so it isn't shared anymore. They can share it again.", self.owner)))
+                return Err(self.files_changed())
             }
         };
-        let (incoming, needed) = Incoming::open(transfer.clone(), &manifest, &self.folder, LINKS)?;
+        reader.set_frame_limit(CHUNK_SIZE as usize + FRAME_HEADER);
+        let (incoming, needed) = Incoming::open(transfer.clone(), &manifest, &self.item, &self.folder, LINKS)?;
         writer.send_json(&Need { ranges: needed.clone() })?;
         if needed.is_empty() {
             incoming.settle();
             return Ok(());
         }
         let mut readers = vec![reader];
-        for index in 1..LINKS {
-            transfer.check_paused()?;
-            let link = network::open(address, &secret, &hello(index), Target::Sharer)?;
-            sockets.track(link.stream());
-            let (_, reader) = link.split();
-            reader.set_read_timeout(Some(SILENCE_LIMIT))?;
-            readers.push(reader);
-        }
+        // All at once: the sharer waits for them only so long.
+        readers.extend(thread::scope(|scope| {
+            let opening: Vec<_> = (1..LINKS)
+                .map(|index| {
+                    let hello = hello(index);
+                    scope.spawn(move || -> io::Result<LinkReader> {
+                        let link = network::open(address, &secret, &hello, Target::Sharer)?;
+                        sockets.track(link.stream());
+                        let (_, reader) = link.split();
+                        reader.set_read_timeout(Some(SILENCE_LIMIT))?;
+                        Ok(reader)
+                    })
+                })
+                .collect();
+            opening.into_iter().map(|link| link.join().unwrap_or_else(|_| Err(io::Error::other("A link crashed.")))).collect::<io::Result<Vec<_>>>()
+        })?);
+        transfer.check_paused()?;
         thread::scope(|scope| {
             let incoming = &incoming;
             // Saves progress now and then; the run ends only after it stops.
@@ -147,10 +159,28 @@ impl Download {
                 }
                 return;
             }
-            if let Err(error) = incoming.write(chunk, &frame[FRAME_HEADER..]) {
-                incoming.abandon(error);
+            if chunk == FILES_CHANGED {
+                incoming.abandon(self.files_changed());
                 return sockets.close();
             }
+            match incoming.write(chunk, &frame[FRAME_HEADER..]) {
+                Ok(false) => {}
+                Ok(true) => {
+                    incoming.settle();
+                    return sockets.close();
+                }
+                Err(error) => {
+                    incoming.abandon(error);
+                    return sockets.close();
+                }
+            }
         }
+    }
+
+    fn files_changed(&self) -> io::Error {
+        io::Error::other(format!(
+            "{}'s files changed after sharing, so it isn't shared anymore. They can share it again; delete any unfinished copy first.",
+            self.owner
+        ))
     }
 }

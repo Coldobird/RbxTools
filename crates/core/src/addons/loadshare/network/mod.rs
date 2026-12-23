@@ -3,6 +3,7 @@
 
 pub mod directory;
 pub mod firewall;
+pub mod gate;
 pub mod link;
 
 use link::SecureLink;
@@ -30,7 +31,7 @@ pub fn public_ipv6() -> Option<Ipv6Addr> {
     }
 }
 
-fn is_global(ip: &Ipv6Addr) -> bool {
+pub fn is_global(ip: &Ipv6Addr) -> bool {
     ip.segments()[0] & 0xe000 == 0x2000
 }
 

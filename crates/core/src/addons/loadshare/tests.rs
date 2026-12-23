@@ -5,6 +5,8 @@ use crate::poll::poll_until;
 use std::fs;
 use std::net::{Ipv6Addr, TcpListener};
 use std::path::Path;
+use std::sync::mpsc;
+use std::thread;
 use std::time::Duration;
 
 fn wait_until(what: &str, done: impl Fn() -> bool) {
@@ -38,10 +40,10 @@ fn open(name: &str, my_name: &str, known: Vec<SocketAddrV6>) -> Arc<Group> {
     open_with(name, my_name, known, Arc::new(Board::default()))
 }
 
-fn open_with(name: &str, my_name: &str, known: Vec<SocketAddrV6>, board: Arc<Board>) -> Arc<Group> {
+fn open_with(name: &str, my_name: &str, known: Vec<SocketAddrV6>, directory: Arc<dyn network::directory::Directory>) -> Arc<Group> {
     let (listener, address) = loopback();
     let identity = Identity { key: code::hex(&network::link::random_bytes::<8>()), name: my_name.into() };
-    Group::open([9; 16], name.into(), identity, listener, address, known, board).unwrap()
+    Group::open([9; 16], name.into(), identity, listener, address, known, directory).unwrap()
 }
 
 /// Where the code of `member` leads.
@@ -71,8 +73,9 @@ fn share(group: &Group, path: &Path) -> ItemInfo {
 }
 
 fn download(to: &Group, item: &ItemInfo, folder: &Path) -> Arc<Download> {
-    let owner = to.items().into_iter().find(|i| i.id == item.id).unwrap().owner;
-    let download = Download::new(item.id.clone(), to.id.clone(), item.name.clone(), member_name(&to.members(), owner), folder.to_path_buf());
+    let listed = to.items().into_iter().find(|i| i.id == item.id).unwrap();
+    let owner = member_name(&to.members(), listed.owner);
+    let download = Download::new(listed, to.id.clone(), owner, folder.to_path_buf());
     download.start(sharer(to, item), to.secret);
     download
 }
@@ -204,6 +207,160 @@ fn a_group_saved_before_its_name_arrived_gets_it_later() {
     assert_eq!(state.describe().groups[0].name, "New group");
     state.group = Some(group);
     assert_eq!(state.describe().groups[0].name, "Night Shift");
+}
+
+/// A directory that takes a second to answer, and knows nobody.
+struct SlowDirectory;
+
+impl network::directory::Directory for SlowDirectory {
+    fn my_ip(&self) -> Option<Ipv6Addr> {
+        Some(Ipv6Addr::LOCALHOST)
+    }
+    fn announce(&self, _: &network::directory::Listing) {}
+    fn look_up(&self) -> Vec<network::directory::Listing> {
+        thread::sleep(Duration::from_secs(1));
+        Vec::new()
+    }
+}
+
+#[test]
+fn joining_through_an_incoming_link_still_learns_the_groups_name() {
+    // Bea can't reach Mina, whose router blocks her, but Mina reaches Bea.
+    let stale = SocketAddrV6::new(Ipv6Addr::LOCALHOST, 1, 0, 0);
+    let bea = open_with("", "Bea", vec![stale], Arc::new(SlowDirectory));
+    let mina = open("Night Shift", "Mina", vec![code_of(&bea)]);
+    wait_until("Bea to join", || bea.phase() != GroupPhase::Connecting);
+    assert_eq!(bea.phase(), GroupPhase::Connected, "{:?}", bea.error());
+    assert_eq!(bea.name(), "Night Shift");
+    mina.leave();
+}
+
+#[test]
+fn two_people_joining_at_once_learn_the_name_once_someone_knows_it() {
+    // Mina's code is stale and she's away, so Bea and Kit only find each other.
+    let board = Arc::new(Board::default());
+    let stale = SocketAddrV6::new(Ipv6Addr::LOCALHOST, 1, 0, 0);
+    let bea = open_with("", "Bea", vec![stale], Arc::new(SlowDirectory));
+    let kit = open_with("", "Kit", vec![code_of(&bea)], board);
+    wait_until("both to connect", || [&bea, &kit].iter().all(|g| g.phase() == GroupPhase::Connected));
+    assert_eq!(kit.members().len(), 2);
+
+    let mina = open("Night Shift", "Mina", vec![code_of(&kit)]);
+    wait_until("everyone to learn the name", || [&bea, &kit].iter().all(|g| g.name() == "Night Shift"));
+    assert_eq!(mina.name(), "Night Shift");
+}
+
+/// Someone with the code who talks to `to` without playing by the rules.
+struct Impostor {
+    link: network::link::SecureLink,
+}
+
+impl Impostor {
+    /// Links to `to` under the id and key of `victim`.
+    fn posing_as(victim: &MemberInfo, to: &Group) -> Self {
+        let hello = protocol::Hello::Member { id: victim.id, key: victim.key.clone(), name: victim.name.clone(), port: 9, group: String::new() };
+        let mut link = network::open(code_of(to), &to.secret, &hello, network::Target::Member).unwrap();
+        link.recv_json::<protocol::Mesh>().unwrap();
+        Self { link }
+    }
+
+    fn list(&mut self, items: Vec<ItemInfo>) {
+        self.link.send_json(&protocol::Mesh::State { sequence: u64::MAX, items, members: Vec::new(), group: String::new() }).unwrap();
+    }
+}
+
+#[test]
+fn nobody_can_speak_for_another_member() {
+    let (mina, bea, kit) = group_of_three();
+    let files = tempfile::tempdir().unwrap();
+    let photo = files.path().join("photo.png");
+    fs::write(&photo, b"picture").unwrap();
+    let real = share(&bea, &photo);
+    wait_until("Bea's photo", || kit.items().len() == 1);
+
+    let victim = bea.members().remove(0);
+    let mut impostor = Impostor::posing_as(&victim, &kit);
+    let fake = ItemInfo { id: "fake".into(), name: "fake.png".into(), ..real.clone() };
+    impostor.list(vec![ItemInfo { name: "copy.png".into(), ..real.clone() }, fake]);
+    wait_until("the impostor's item", || kit.items().len() == 2);
+    assert_eq!(kit.members().len(), 4, "they're a member of their own");
+    let (listed, fake) = (kit.items().remove(0), kit.items().remove(1));
+    assert_eq!((listed.name.as_str(), listed.owner), ("photo.png", bea.me()));
+    assert_ne!(fake.owner, bea.me());
+    assert_eq!(kit.address_of(bea.me()), Some(code_of(&bea)));
+
+    // Bea is still heard, and still gone once she leaves.
+    bea.unshare(&real.id);
+    wait_until("Bea's photo to go", || kit.items().iter().all(|i| i.owner != bea.me()));
+    bea.leave();
+    wait_until("Bea to leave", || kit.address_of(bea.me()).is_none());
+    drop(mina);
+}
+
+#[test]
+fn links_of_made_up_downloads_are_refused() {
+    let mina = open("Night Shift", "Mina", Vec::new());
+    let files = tempfile::tempdir().unwrap();
+    let photo = files.path().join("photo.png");
+    fs::write(&photo, b"picture").unwrap();
+    let item = share(&mina, &photo);
+    let hello = protocol::Hello::Download { item: item.id, session: 7, index: 1, links: 8 };
+    let mut stray = network::open(code_of(&mina), &mina.secret, &hello, network::Target::Sharer).unwrap();
+    stray.stream().set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let ended = stray.recv_json::<protocol::Upload>().err().expect("nothing is sent on it");
+    assert!(!matches!(ended.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock), "it was kept waiting");
+}
+
+/// Members' states cross while their items change, from every side at once.
+#[test]
+fn everyone_sharing_at_once_never_locks_up() {
+    let (mina, bea, kit) = group_of_three();
+    let files = tempfile::tempdir().unwrap();
+    let note = files.path().join("note.txt");
+    fs::write(&note, b"note").unwrap();
+    let (finished, wait) = mpsc::channel();
+    for group in [&mina, &bea, &kit] {
+        for _ in 0..2 {
+            let (group, finished, note) = (group.clone(), finished.clone(), note.clone());
+            thread::spawn(move || {
+                for _ in 0..300 {
+                    let id = share(&group, &note).id;
+                    group.items();
+                    group.members();
+                    group.unshare(&id);
+                }
+                finished.send(()).unwrap();
+            });
+        }
+    }
+    for _ in 0..6 {
+        wait.recv_timeout(Duration::from_secs(30)).expect("a member locked up");
+    }
+    wait_until("every list to settle", || [&mina, &bea, &kit].iter().all(|g| g.items().is_empty()));
+}
+
+#[test]
+fn a_file_edited_while_sending_never_arrives_as_done() {
+    let (mina, _bea, kit) = group_of_three();
+    let files = tempfile::tempdir().unwrap();
+    let big = files.path().join("save.dat");
+    let size = transfer::manifest::CHUNK_SIZE as usize * 60;
+    fs::write(&big, vec![1u8; size]).unwrap();
+    let item = share(&mina, &big);
+    wait_until("the item", || kit.items().len() == 1);
+
+    let saves = tempfile::tempdir().unwrap();
+    let download = download(&kit, &item, saves.path());
+    wait_until("some progress", || download.transfer().done() > 0);
+    fs::write(&big, vec![2u8; size]).unwrap();
+    wait_until("the download to end", || !download.is_active());
+    if download.transfer().phase() == DownloadPhase::Done {
+        // It finished before the edit; then it's all the shared version.
+        assert!(fs::read(saves.path().join("save.dat")).unwrap().iter().all(|b| *b == 1));
+    } else {
+        assert!(download.transfer().error().is_some_and(|e| e.contains("changed")), "{:?}", download.transfer().error());
+        wait_until("the changed item to disappear", || kit.items().is_empty());
+    }
 }
 
 #[test]

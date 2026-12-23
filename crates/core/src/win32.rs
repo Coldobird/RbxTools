@@ -14,6 +14,7 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0},
     System::{
+        SystemInformation::{GetSystemDirectoryW, GetWindowsDirectoryW},
         Registry::{RegGetValueW, HKEY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ},
         Threading::{
             OpenProcess, QueryFullProcessImageNameW, WaitForSingleObject, CREATE_NO_WINDOW,
@@ -35,6 +36,23 @@ pub fn last_error(operation: &str) -> String {
 /// Starts `command` without flashing a console window.
 pub fn hide_console(command: &mut Command) -> &mut Command {
     command.creation_flags(CREATE_NO_WINDOW)
+}
+
+/// Windows' system folder, usually `C:\Windows\System32`.
+pub fn system_folder() -> PathBuf {
+    folder(GetSystemDirectoryW)
+}
+
+/// Windows' own folder, usually `C:\Windows`.
+pub fn windows_folder() -> PathBuf {
+    folder(GetWindowsDirectoryW)
+}
+
+fn folder(read: unsafe extern "system" fn(*mut u16, u32) -> u32) -> PathBuf {
+    let mut buffer = [0u16; 260];
+    // SAFETY: both functions write at most the given number of UTF-16 units.
+    let length = unsafe { read(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    PathBuf::from(OsString::from_wide(&buffer[..length.min(buffer.len())]))
 }
 
 /// A kernel handle that is closed when dropped.

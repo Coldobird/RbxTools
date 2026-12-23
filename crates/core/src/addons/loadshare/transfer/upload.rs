@@ -2,7 +2,8 @@
 //! download it. Each download opens its own parallel links straight to this
 //! computer; every link streams whichever needed chunk comes next.
 
-use crate::addons::loadshare::network::link::{LinkWriter, SecureLink, SILENCE_LIMIT};
+use crate::addons::loadshare::network::gate::Pass;
+use crate::addons::loadshare::network::link::{LinkReader, LinkWriter, SecureLink, SILENCE_LIMIT};
 use super::manifest::{ChunkMap, Manifest, CHUNK_SIZE};
 use crate::addons::loadshare::protocol::{ItemInfo, Need, Upload};
 use crate::poll::poll_until;
@@ -14,14 +15,20 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Marks the end of a download's chunks on one link.
 pub const END_OF_CHUNKS: u64 = u64::MAX;
+/// Sent instead when a file changed while being sent, so what arrived can't be completed.
+pub const FILES_CHANGED: u64 = u64::MAX - 1;
 /// Data frames start with the chunk number.
 pub const FRAME_HEADER: usize = 8;
+/// The longest `[start,end],` in a [`Need`], in bytes.
+const RANGE_LENGTH: usize = 48;
 const NEED_TIMEOUT: Duration = Duration::from_secs(60);
 const LINKS_TIMEOUT: Duration = Duration::from_secs(30);
+/// The most links one download may use.
+const MAX_LINKS: usize = 32;
 
 /// One item this computer shares.
 pub struct Share {
@@ -51,9 +58,15 @@ impl Share {
 #[derive(Default)]
 pub struct Shares {
     items: Mutex<Vec<Arc<Share>>>,
-    /// Links that arrived for a download before its first link finished
-    /// agreeing on the chunks, by download session, with when the first came.
-    waiting: Mutex<HashMap<u64, (Instant, Vec<LinkWriter>)>>,
+    /// The other links of each download whose first link is still agreeing on
+    /// the chunks, by download session.
+    waiting: Mutex<HashMap<u64, Vec<Lane>>>,
+}
+
+/// One link of a download, which counts as an open connection until it ends.
+struct Lane {
+    writer: LinkWriter,
+    _pass: Pass,
 }
 
 impl Shares {
@@ -94,48 +107,68 @@ impl Shares {
         self.waiting.lock().unwrap().clear();
     }
 
-    /// Serves one link of a download of `item`.
-    pub fn serve(&self, link: SecureLink, item: &str, session: u64, index: usize, links: usize) -> io::Result<()> {
-        let (mut writer, mut reader) = link.split();
+    /// Serves one link of a download of `item`. Downloads open the others only
+    /// once the first one answered, so those belong to a session known here.
+    pub fn serve(&self, link: SecureLink, pass: Pass, item: &str, session: u64, index: usize, links: usize) -> io::Result<()> {
+        let (writer, reader) = link.split();
         writer.set_write_timeout(Some(SILENCE_LIMIT))?;
-        let mut waiting = self.waiting.lock().unwrap();
-        // Drop links of downloads that stopped before their first link agreed.
-        waiting.retain(|_, (since, _)| since.elapsed() < LINKS_TIMEOUT * 2);
+        let mut first = Lane { writer, _pass: pass };
         if index > 0 {
-            waiting.entry(session).or_insert_with(|| (Instant::now(), Vec::new())).1.push(writer);
-            return Ok(());
+            return match self.waiting.lock().unwrap().get_mut(&session) {
+                Some(others) if others.len() + 1 < MAX_LINKS => {
+                    others.push(first);
+                    Ok(())
+                }
+                _ => Err(io::Error::other("That link belongs to no download.")),
+            };
         }
-        drop(waiting);
         let Some(share) = self.get(item) else {
-            return writer.send_json(&Upload::Gone);
+            return first.writer.send_json(&Upload::Gone);
         };
-        writer.send_json(&Upload::Offer { manifest: share.manifest.clone() })?;
-        reader.set_read_timeout(Some(NEED_TIMEOUT))?;
-        let need: Need = reader.recv_json()?;
-        if need.ranges.iter().all(|(start, end)| start >= end) {
+        if self.waiting.lock().unwrap().insert(session, Vec::new()).is_some() {
+            return Err(io::Error::other("That download is already running."));
+        }
+        let agreed = self.agree(&share, &mut first.writer, reader);
+        let others = match &agreed {
+            Ok(ranges) if !ranges.is_empty() => self.collect(session, links.min(MAX_LINKS).saturating_sub(1)),
+            _ => Vec::new(),
+        };
+        self.waiting.lock().unwrap().remove(&session);
+        let ranges = agreed?;
+        if ranges.is_empty() {
             return Ok(());
         }
-        let mut writers = vec![writer];
-        writers.extend(self.collect(session, links.saturating_sub(1)));
+        let mut lanes = vec![first];
+        lanes.extend(others);
         share.uploads.fetch_add(1, Ordering::Relaxed);
-        let result = stream(&share, need.ranges, &mut writers);
+        let result = stream(&share, ranges, &mut lanes);
         share.uploads.fetch_sub(1, Ordering::Relaxed);
         result
     }
 
+    /// Offers `share` on a download's first link, and returns the chunks it still needs.
+    fn agree(&self, share: &Share, writer: &mut LinkWriter, mut reader: LinkReader) -> io::Result<Vec<(u64, u64)>> {
+        writer.send_json(&Upload::Offer { manifest: share.manifest.clone() })?;
+        reader.set_read_timeout(Some(NEED_TIMEOUT))?;
+        // At worst every other chunk is missing, each a range of two numbers.
+        reader.set_frame_limit(RANGE_LENGTH * (share.manifest.chunks().total() as usize / 2 + 2));
+        let need: Need = reader.recv_json()?;
+        Ok(need.ranges.into_iter().filter(|(start, end)| start < end).collect())
+    }
+
     /// Waits for the other links of `session`, up to `count`.
-    fn collect(&self, session: u64, count: usize) -> Vec<LinkWriter> {
-        poll_until(LINKS_TIMEOUT, Duration::from_millis(20), || self.waiting.lock().unwrap().get(&session).map_or(0, |(_, links)| links.len()) >= count);
-        self.waiting.lock().unwrap().remove(&session).map(|(_, links)| links).unwrap_or_default()
+    fn collect(&self, session: u64, count: usize) -> Vec<Lane> {
+        poll_until(LINKS_TIMEOUT, Duration::from_millis(20), || self.waiting.lock().unwrap().get(&session).map_or(0, Vec::len) >= count);
+        self.waiting.lock().unwrap().remove(&session).unwrap_or_default()
     }
 }
 
-/// Sends every needed chunk across `writers`, each link taking the next one.
-fn stream(share: &Share, ranges: Vec<(u64, u64)>, writers: &mut [LinkWriter]) -> io::Result<()> {
+/// Sends every needed chunk across `lanes`, each link taking the next one.
+fn stream(share: &Share, ranges: Vec<(u64, u64)>, lanes: &mut [Lane]) -> io::Result<()> {
     let chunks = &share.manifest.chunks();
     let queue = &ChunkQueue::new(ranges);
     thread::scope(|scope| {
-        let workers: Vec<_> = writers.iter_mut().map(|writer| scope.spawn(move || send_chunks(writer, queue, chunks, share))).collect();
+        let workers: Vec<_> = lanes.iter_mut().map(|lane| scope.spawn(move || send_chunks(&mut lane.writer, queue, chunks, share))).collect();
         workers
             .into_iter()
             .map(|w| w.join().unwrap_or_else(|_| Err(io::Error::other("A sender thread crashed."))))
@@ -147,6 +180,7 @@ fn stream(share: &Share, ranges: Vec<(u64, u64)>, writers: &mut [LinkWriter]) ->
 fn send_chunks(writer: &mut LinkWriter, queue: &ChunkQueue, chunks: &ChunkMap, share: &Share) -> io::Result<()> {
     let mut files: HashMap<usize, File> = HashMap::new();
     let mut frame = Vec::with_capacity(CHUNK_SIZE as usize + FRAME_HEADER);
+    let mut end = END_OF_CHUNKS;
     let result = (|| {
         while let Some(chunk) = queue.next() {
             if share.withdrawn.load(Ordering::Relaxed) {
@@ -160,13 +194,18 @@ fn send_chunks(writer: &mut LinkWriter, queue: &ChunkQueue, chunks: &ChunkMap, s
             frame.clear();
             frame.extend_from_slice(&chunk.to_le_bytes());
             frame.resize(FRAME_HEADER + place.length, 0);
-            read_exact_at(file, &mut frame[FRAME_HEADER..], place.offset)?;
+            let read = read_exact_at(file, &mut frame[FRAME_HEADER..], place.offset);
+            // Checked after reading, so every chunk sent is of the shared version.
+            if !file.metadata().is_ok_and(|m| share.manifest.files[place.file].matches(&m)) {
+                end = FILES_CHANGED;
+                return Err(io::Error::other("A shared file changed while sending it."));
+            }
+            read?;
             writer.send(&mut frame)?;
         }
         Ok(())
     })();
-    let mut end = END_OF_CHUNKS.to_le_bytes().to_vec();
-    let _ = writer.send(&mut end);
+    let _ = writer.send(&mut end.to_le_bytes());
     result
 }
 

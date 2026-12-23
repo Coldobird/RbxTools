@@ -128,7 +128,7 @@ impl AppState {
     }
 
     pub fn can_toggle_network(&self) -> bool {
-        !self.is_changing_network() && self.steam_controls_available()
+        !self.is_changing_network() && !self.is_restart_running() && self.steam_controls_available()
     }
 
     // ── Tool summary (sidebar) ───────────────────────────────────────────
@@ -317,6 +317,8 @@ mod tests {
         assert_eq!(in_state(SteamState::Stopped).restart_button_label(), Some("Start Steam"));
         let running = |action| AppState { running: RunningActions::of(&[action]), ..in_state(SteamState::Online) };
         assert!(running(Action::Network).can_restart());
+        assert!(!running(Action::Restart).can_toggle_network());
+        assert!(in_state(SteamState::Online).can_toggle_network());
         assert!(!running(Action::CheckUpdate).can_restart());
         assert!(!in_state(SteamState::Missing).can_restart());
     }

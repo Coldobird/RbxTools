@@ -29,8 +29,14 @@ fn rule_name(exe: &Path) -> String {
     format!("RBX Tools Fast Send {}", hex(&digest[..4]))
 }
 
+/// Windows' own netsh. A bare name could run a file of that name placed
+/// beside this app instead, with administrator rights.
+fn netsh() -> std::path::PathBuf {
+    crate::win32::system_folder().join("netsh.exe")
+}
+
 fn rule_exists(rule: &str) -> bool {
-    let mut command = std::process::Command::new("netsh");
+    let mut command = std::process::Command::new(netsh());
     command.args(["advfirewall", "firewall", "show", "rule", &format!("name={rule}")]);
     crate::win32::hide_console(&mut command)
         .output()
@@ -43,7 +49,7 @@ fn add_rule(rule: &str, exe: &Path) {
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
     let verb = wide("runas");
-    let file = wide("netsh.exe");
+    let file = wide(netsh());
     let parameters = wide(format!(
         "advfirewall firewall add rule name=\"{rule}\" dir=in action=allow protocol=TCP program=\"{}\" profile=any",
         exe.display()

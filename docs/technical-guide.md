@@ -8,8 +8,9 @@ A small Windows desktop utility with a dark, red GBA-inspired interface. Built w
 
 The tool library opens **Steamy Friends** for Steam controls:
 
-- **Restart Steam:** ask Steam to shut down, wait up to eight seconds, then relaunch. If it stays open, ask before forcing it closed. If Steam is already closed, start it. Steam is launched with `-cef-enable-debugging` so the offline/online controls work. Paused Steam restarts in Offline Mode. Steam launches through the existing Windows Explorer shell, using Microsoft's documented unelevated-launch pattern, so Steam never inherits elevation even if RBX Tools is started as administrator.
-- **Stop network / Restore and reconnect:** switch Steam offline and back online through Steam's own client controls, without a restart or administrator rights. See [Steam offline/online switch](steam-offline-switch.md). Restored access alone never means online; the label waits for Steam to confirm login.
+- **Restart Steam:** ask Steam to shut down, wait up to 30 seconds, then relaunch. If it stays open, ask before forcing it closed. If Steam is already closed, start it. Steam is launched with `-cef-enable-debugging` so the offline/online controls work. Paused Steam restarts in Offline Mode; if it hung or was closed and couldn't be told so, it is taken offline again as soon as it is up. The network can't be changed until a restart finishes. Steam launches through the existing Windows Explorer shell, using Microsoft's documented unelevated-launch pattern, so Steam never inherits elevation even if RBX Tools is started as administrator.
+- **Stop network / Restore and reconnect:** switch Steam offline and back online through Steam's own client controls, without a restart or administrator rights. See [Steam offline/online switch](steam-offline-switch.md). Restored access alone never means online; the label waits for Steam to confirm login. If a paused Steam comes back online by itself, such as through its own menu, the pause ends and the label says so.
+- **LoadShare:** share files and folders with a group over direct IPv6 connections. See [LoadShare](#loadshare).
 
 The application runs as the current user without an administrator prompt and automatically finds the exact path of a running `steam.exe` before trying its registry entries and standard install folders. It also allows manually locating `steam.exe`. A single-instance guard prevents conflicting application sessions.
 
@@ -23,13 +24,24 @@ Buttons simulate their actions in this view. No Steam, network, file picker, Git
 
 The desktop app checks the latest stable release in `Coldobird/RbxTools` on startup and every six hours. An available update at startup opens a dialog with **Update** and **Cancel**; six-hour checks show a toast with an **Update** button instead. Update toasts stay visible until dismissed or another action starts. Cancel keeps the update available in Settings, which also provides **Check for updates** and **Update and restart**. The sidebar button always says **Settings**. Checks use GitHub's public release API without a token or OneDrive access. Connection and rate-limit errors appear in Settings.
 
-An update downloads only `RBX-Tools.exe`, verifies GitHub's SHA-256 digest, size, and Windows x64 executable header, then stages a helper beside the running app. The helper waits for the original process to exit, replaces that same executable (including renamed portable copies), and restarts it. The prior executable is restored if replacement or confirmed startup fails. Preferences stay in the existing per-user configuration folder.
+An update downloads only `RBX-Tools.exe`, verifies GitHub's SHA-256 digest, size, and Windows x64 executable header, then stages a helper beside the running app. The helper waits for the original process to exit, replaces that same executable (including renamed portable copies), and restarts it. The prior executable is restored if replacement or confirmed startup fails, and its next start removes the staging folder. The digest comes from the same GitHub release as the file: it proves the download is intact, not who built it, and releases aren't signed. Preferences stay in the existing per-user configuration folder.
 
 GitHub downloads that only contain the old OneDrive updater need one manual download of a release containing this GitHub updater. Subsequent updates can use the in-app button. Existing users with the shared OneDrive folder can also transition through the locally published installer. GitHub releases must include an uploaded `RBX-Tools.exe` with its SHA-256 digest; drafts, prereleases, older versions, and incomplete uploads are not installed.
 
+### LoadShare
+
+Everyone in a group links to everyone else, and each download goes straight to the member sharing the item over eight parallel links. Nobody hosts.
+
+- **Code:** a member's IPv6 address and port, plus the group's 128-bit secret. Anyone with it can join, and it can't be revoked. Both sides prove they know the secret before anything else; every frame is then encrypted with ChaCha20-Poly1305 under a key fresh to that connection.
+- **Directory:** members post their current address to a topic on [ntfy.sh](https://ntfy.sh), a public message relay, so old codes keep working. The topic is a hash of the secret and the listings are encrypted, so the relay sees only noise and the posting computer's IP address. Files never pass through it.
+- **Firewall:** the first use adds a Windows Firewall rule for this executable's incoming TCP connections (one UAC prompt). It covers every network profile, because Windows treats most home networks as public. The usual port is 47821.
+- **What other members can't do:** a file list must match the size and file count that was shown, stay inside one item of that name, and use names Windows doesn't treat specially. New files are only ever created, never written over existing ones, and are removed if they can't all be created. Connections, message sizes, listed items and addresses are limited, and only internet addresses are contacted. A member is recognized by its id together with the network and port it's reached at, so nobody elsewhere can speak for it; someone claiming its id is listed as a separate member. Display names are free to choose, so they prove nothing.
+- **Changed files:** each part is checked against the size and modified time the file had when shared. An edit stops the share instead of delivering a mix of versions. There is no content hash, so a program that rewrites a file and restores its modified time goes unnoticed.
+- **Saved data:** your name, save folder and groups (with their secrets) are in `loadshare.json` in the per-user configuration folder. Resume data is in `.rbx-fast-send` inside the save folder until a download finishes.
+
 ### Restore on exit
 
-Closing RBX Tools brings a paused Steam back online. Steam restart is a deliberate, one-time action, not something that can be undone on app exit. The application remembers its Steam path preference in its per-user configuration folder.
+Closing RBX Tools brings a paused Steam back online, after letting a running restart start Steam again and its controls come up. If Steam can't be reached then, or RBX Tools ends unexpectedly, the pause is remembered: the next start shows it and offers to restore it. Steam restart is a deliberate, one-time action, not something that can be undone on app exit. The application remembers its Steam path preference in its per-user configuration folder.
 
 Steam status checks run in a separate, game-free helper process with a two-second deadline. A timed-out helper is terminated before another check can start. Missing responses retain the previous connection label for 30 seconds before showing **Last confirmed online/offline**; without a previous reading, the label changes from **Connecting…** to **Steam connection unavailable**. Polling pauses while hidden and starts a fresh 30-second grace period on resume. A busy query is retried for up to 30 seconds before reporting a pending error. Restore keeps **Restoring connection…** until Steam confirms online or 30 seconds pass. Blocked, running Steam shows **Steam offline**. Routine successful actions do not show toasts; failures and available-update notices remain visible.
 
@@ -57,7 +69,7 @@ The script prints the real build/output path, including any Windows packaged-app
 
 Repeated builds copy only changed source files. Cargo uses its default CPU parallelism; set `CARGO_BUILD_JOBS` yourself to limit it on machines with less memory. `check` runs the tests.
 
-CI has three jobs. `test` runs the tests and `cargo test-ui` from one debug build, and is the only one that runs on pull requests. `build` makes the release executable at the same time and uploads it as an artifact. `release` publishes it once both pass. Distribution builds retain size-focused Fat LTO and one codegen unit: tested alternatives increased executable size and did not demonstrate a consistent compile-time benefit.
+CI has three jobs. `test` runs the tests and `cargo test-ui` from one debug build, and is the only one that runs on pull requests. `build` makes the release executable at the same time and uploads it as an artifact. `publish` releases it once both pass; it alone may write to the repository, and it runs no project code. Distribution builds retain size-focused Fat LTO and one codegen unit: tested alternatives increased executable size and did not demonstrate a consistent compile-time benefit.
 
 Manual workflow runs can select `benchmark_only` to build and test without publishing a release. Otherwise they publish to the app version's release, or to the tag you enter, replacing its executable.
 
@@ -71,7 +83,7 @@ To build only the portable executable:
 powershell -ExecutionPolicy Bypass -File scripts/package-desktop.ps1 -Portable
 ```
 
-This creates `release/RBX-Tools.exe` without packaging an installer or publishing to OneDrive. GitHub Actions uses this command and uploads only `RBX-Tools.exe` to its workflow artifact and GitHub Release. New versions still receive an automatic release on their first successful `main` build; ordinary commits upload an artifact without creating another release.
+This creates `release/RBX-Tools.exe` without packaging an installer or publishing to OneDrive. GitHub Actions uses this command and uploads only `RBX-Tools.exe` to its workflow artifact and GitHub Release. New versions still receive an automatic release on their first successful `main` build; ordinary commits upload an artifact without creating another release. The build fails if a pushed tag isn't `v` plus the app's version, and a released executable is never replaced.
 
 To also build an installer and publish the local build files to OneDrive:
 
@@ -121,7 +133,7 @@ App (`crates/desktop/`, the `rbx-desktop` crate): the window, drawn with GPUI ov
 Backend (`crates/core/`, the `rbx-core` crate, free of any UI toolkit). Both crates share one version (`[workspace.package]` in `Cargo.toml`). Every operation fails with one `Error` type (`error.rs`): a kind the interface reacts to, plus a message for the user.
 
 - `app/`: `AppService` (status, network pause, restart, update) over the `SteamControl` trait, with `LocalSteam` as the real Steam; and `PreferencesStore`.
-- `addons/loadshare/`: `LoadShareService`. `network/` finds and connects computers, `transfer/` shares and downloads files, `protocol` holds their messages, `group` and `code` the group and its code.
+- `addons/loadshare/`: `LoadShareService`. `network/` finds and connects computers, `transfer/` shares and downloads files (`Shares`, `Download`, `Incoming`, `Placement`, `Manifest`), `network/gate` limits connections, `protocol` holds their messages, `group` and `code` the group and its code.
 - `steam/`: `SteamExecutable` (a validated `steam.exe`), `SteamInstallation` (finding Steam), `WindowsPath`, `SteamProcesses`, `SteamUi` (window readiness), `SteamRestarter` with an unelevated Explorer launcher, `OfflineSwitch` over Steam's `DevTools` endpoint, and `LoginChecker` with its isolated `LoginHelper` process. Only the diagnostics examples reach it from outside, through `rbx_core::diagnostics` (`crates/core/examples/`).
 - `update/`: `check`, `GitHubReleases`, `ExpectedFile` verification, `Installer`, the `StagingFolder` handoff, `UpdateHelper`, and the post-update `complete_startup`.
 - `win32.rs`, `busy_flag.rs`, `poll.rs`, `json_file.rs`, `timings.rs`: shared Win32 wrappers, the "already running" guard, waiting with a deadline, settings files, and the timing log.

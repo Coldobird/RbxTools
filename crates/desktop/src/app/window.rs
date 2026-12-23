@@ -68,7 +68,7 @@ pub fn run(test_view: bool, scenes: Vec<(String, String)>, offscreen: Option<Off
         cx.on_app_quit(|cx| {
             timings::mark("app.exit");
             let services = cx.global::<Services>();
-            services.steam.resume_network_on_exit();
+            services.steam.hand_back_steam();
             services.loadshare.disconnect();
             async {}
         })

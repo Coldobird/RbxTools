@@ -3,10 +3,6 @@ name: Build and release RBX Tools
 on:
   workflow_dispatch:
     inputs:
-      tag:
-        description: Release tag to publish to (empty for the app's version)
-        required: false
-        type: string
       benchmark_only:
         description: Build and test without publishing a GitHub Release
         required: false
@@ -23,8 +19,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-build-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push replaces a pull request's run; other runs may publish, so all finish.
+  group: windows-build-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'newest' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -36,7 +33,9 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - name: Check out source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Rust
         shell: pwsh
@@ -46,7 +45,7 @@ jobs:
           rustup default stable
 
       - name: Restore Rust build cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: windows-tests
           cache-on-failure: true
@@ -64,10 +63,12 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     outputs:
-      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
     steps:
       - name: Check out source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Rust
         shell: pwsh
@@ -76,7 +77,7 @@ jobs:
           rustup default stable
 
       - name: Restore Rust build cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: windows-desktop
 
@@ -84,57 +85,93 @@ jobs:
         shell: pwsh
         run: ./scripts/package-desktop.ps1 -Portable
 
-      - name: Read the app version
-        id: version
+      - name: Determine release tag
+        # The updater compares the tag with the app's own version, so a tag
+        # that disagrees would offer every user the same update forever.
+        id: release
         shell: pwsh
         run: |
           $version = ((cargo pkgid -p rbx-desktop) -split "[#@]")[-1]
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Unexpected app version: $version" }
-          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          if ($env:GITHUB_REF -like "refs/tags/*" -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME doesn't match the app's version $version."
+          }
+          "tag=v$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Upload workflow artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: RBX-Tools-Windows-${{ github.run_number }}
           path: release/RBX-Tools.exe
           if-no-files-found: error
           compression-level: 1
 
-  release:
+  publish:
+    # Only this job may write to the repository, and it runs no project or
+    # dependency code: it uploads what the build job made.
     name: Publish GitHub Release
     needs: [test, build]
-    if: ${{ !inputs.benchmark_only }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.benchmark_only) && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+    concurrency:
+      group: publish-${{ needs.build.outputs.tag }}
+      cancel-in-progress: false
     steps:
       - name: Download the built app
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: RBX-Tools-Windows-${{ github.run_number }}
+          path: release
 
-      - name: Publish GitHub Release
+      - name: Publish a version that isn't released yet
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERSION_TAG: v${{ needs.build.outputs.version }}
-          CHOSEN_TAG: ${{ inputs.tag }}
+          TAG: ${{ needs.build.outputs.tag }}
         run: |
-          # A push to main only publishes new versions; asking for a tag also replaces its file.
-          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
-            workflow_dispatch:*) tag="${CHOSEN_TAG:-$VERSION_TAG}" replace=true ;;
-            push:refs/tags/*) tag="$GITHUB_REF_NAME" replace=true ;;
-            *) tag="$VERSION_TAG" replace=false ;;
+          set -euo pipefail
+          # The HTTP status of an API path; empty without an answer.
+          status_of() { { gh api --include "repos/$GH_REPO/$1" 2>/dev/null || true; } | sed -nE '1s/^HTTP[^ ]* ([0-9]{3}).*/\1/p'; }
+          # A tag that already exists must be for the commit built here.
+          require_own_tag() {
+            case "$(status_of "git/ref/tags/$TAG")" in
+              404) ;;
+              200)
+                tagged=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
+                if [ "$tagged" != "$GITHUB_SHA" ]; then
+                  echo "$TAG belongs to commit $tagged. Run this workflow on that tag." >&2
+                  exit 1
+                fi ;;
+              *) echo "Tag lookup failed." >&2; exit 1 ;;
+            esac
+          }
+          status=$(status_of "releases/tags/$TAG")
+          case "$status" in
+            404)
+              require_own_tag
+              # An older version that finishes late must not become the latest.
+              case "$(status_of releases/latest)" in
+                404) newest=$TAG ;;
+                200) newest=$(printf '%s\n' "$TAG" "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" | sort -V | tail -n 1) ;;
+                *) echo "Latest release lookup failed." >&2; exit 1 ;;
+              esac
+              latest=false
+              if [ "$newest" = "$TAG" ]; then latest=true; fi
+              gh release create "$TAG" release/RBX-Tools.exe --target "$GITHUB_SHA" --title "RBX Tools $TAG" --generate-notes --latest="$latest" ;;
+            200)
+              # A released executable is never replaced; a missing one is added.
+              assets=$(gh release view "$TAG" --json assets --jq '.assets[] | select(.name == "RBX-Tools.exe" and .state == "uploaded") | .name')
+              if [ -n "$assets" ]; then
+                echo "$TAG is already released."
+              else
+                require_own_tag
+                gh release upload "$TAG" release/RBX-Tools.exe --clobber
+              fi ;;
+            *)
+              echo "Release lookup failed with HTTP ${status:-no answer}." >&2
+              exit 1 ;;
           esac
-          status=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GH_REPO/releases/tags/$tag")
-          if [ "$status" = 404 ]; then
-            gh release create "$tag" RBX-Tools.exe --target "$GITHUB_SHA" --title "RBX Tools $tag" --generate-notes
-          elif [ "$status" != 200 ]; then
-            echo "Release lookup failed with HTTP $status."
-            exit 1
-          elif [ "$replace" = true ]; then
-            gh release upload "$tag" RBX-Tools.exe --clobber
-          else
-            echo "$tag is already released."
-          fi

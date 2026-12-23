@@ -7,13 +7,18 @@ use serde::{de::DeserializeOwned, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAGIC: &[u8; 8] = b"RBXSHR03";
 const TAG_SIZE: usize = 16;
-/// Large enough for a chunk and for the manifest of a folder with millions of
-/// files. Frames are read only after the handshake proved the group's secret.
-const MAX_FRAME: usize = 256 << 20;
+/// The most a reader accepts per frame until told to expect more: enough for
+/// a chunk, and for what members tell each other.
+const FRAME_LIMIT: usize = (4 << 20) + 1024;
+/// Large enough for the manifest of a folder with a million files.
+pub const MANIFEST_LIMIT: usize = 256 << 20;
+/// How much a frame may reserve before its bytes actually arrive.
+const TRUSTED_LENGTH: usize = 1 << 20;
+/// For the whole handshake, however slowly the other side sends.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Links send or ping regularly, so this much silence, or a write stuck
 /// this long, means the other side is gone.
@@ -38,19 +43,20 @@ pub struct LinkReader {
     cipher: ChaCha20Poly1305,
     prefix: u8,
     counter: u64,
+    limit: usize,
 }
 
 impl SecureLink {
     /// The listening side of the handshake.
     pub fn accept(mut stream: TcpStream, secret: &[u8; 16]) -> io::Result<Self> {
-        prepare(&stream)?;
+        let deadline = prepare(&stream)?;
         let listener_nonce = random_bytes::<16>();
         let mut hello = MAGIC.to_vec();
         hello.extend_from_slice(&listener_nonce);
         stream.write_all(&hello)?;
 
         let mut reply = [0u8; 48];
-        stream.read_exact(&mut reply)?;
+        read_by(&mut stream, &mut reply, deadline)?;
         let connector_nonce: [u8; 16] = reply[..16].try_into().unwrap();
         if reply[16..] != proof(b"join", secret, &listener_nonce, &connector_nonce) {
             return Err(denied());
@@ -61,9 +67,9 @@ impl SecureLink {
 
     /// The connecting side of the handshake.
     pub fn connect(mut stream: TcpStream, secret: &[u8; 16]) -> io::Result<Self> {
-        prepare(&stream)?;
+        let deadline = prepare(&stream)?;
         let mut hello = [0u8; 24];
-        stream.read_exact(&mut hello)?;
+        read_by(&mut stream, &mut hello, deadline)?;
         if &hello[..8] != MAGIC {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "That address is not running LoadShare."));
         }
@@ -75,7 +81,7 @@ impl SecureLink {
 
         let mut answer = [0u8; 32];
         // A listener that doesn't know the secret hangs up instead of answering.
-        stream.read_exact(&mut answer).map_err(|error| match error.kind() {
+        read_by(&mut stream, &mut answer, deadline).map_err(|error| match error.kind() {
             io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted => denied(),
             _ => error,
         })?;
@@ -91,7 +97,7 @@ impl SecureLink {
         let cipher = ChaCha20Poly1305::new(Key::from_slice(&proof(b"keys", secret, listener, connector)));
         let (mine, theirs) = if is_listener { (1, 2) } else { (2, 1) };
         Ok(Self {
-            reader: LinkReader { stream: stream.try_clone()?, cipher: cipher.clone(), prefix: theirs, counter: 0 },
+            reader: LinkReader { stream: stream.try_clone()?, cipher: cipher.clone(), prefix: theirs, counter: 0, limit: FRAME_LIMIT },
             writer: LinkWriter { stream, cipher, prefix: mine, counter: 0 },
         })
     }
@@ -151,11 +157,20 @@ impl LinkReader {
         let mut header = [0u8; 4];
         self.stream.read_exact(&mut header)?;
         let length = u32::from_le_bytes(header) as usize;
-        if !(TAG_SIZE..=MAX_FRAME).contains(&length) {
+        if !(TAG_SIZE..=self.limit + TAG_SIZE).contains(&length) {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "The other computer sent a malformed frame."));
         }
-        frame.resize(length, 0);
-        self.stream.read_exact(frame)?;
+        if length <= frame.capacity().max(TRUSTED_LENGTH) {
+            frame.resize(length, 0);
+            self.stream.read_exact(frame)?;
+        } else {
+            // Grows with what arrives, so a claimed length alone costs nothing.
+            frame.clear();
+            (&self.stream).take(length as u64).read_to_end(frame)?;
+            if frame.len() != length {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+        }
         let body = length - TAG_SIZE;
         let tag = Tag::clone_from_slice(&frame[body..]);
         let nonce = nonce(self.prefix, self.counter);
@@ -173,15 +188,39 @@ impl LinkReader {
         Ok(serde_json::from_slice(&frame)?)
     }
 
+    /// Accepts frames of up to `limit` bytes from now on.
+    pub fn set_frame_limit(&mut self, limit: usize) {
+        self.limit = limit;
+    }
+
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
         self.stream.set_read_timeout(timeout)
     }
 }
 
-fn prepare(stream: &TcpStream) -> io::Result<()> {
+/// Readies `stream` for a handshake and returns when that must be over.
+fn prepare(stream: &TcpStream) -> io::Result<Instant> {
     stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
-    stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT))
+    stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT))?;
+    Ok(Instant::now() + HANDSHAKE_TIMEOUT)
+}
+
+/// Fills `buffer` by `deadline`, even if the other side sends byte by byte.
+fn read_by(stream: &mut TcpStream, mut buffer: &mut [u8], deadline: Instant) -> io::Result<()> {
+    while !buffer.is_empty() {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        stream.set_read_timeout(Some(left))?;
+        match stream.read(buffer) {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(read) => buffer = &mut buffer[read..],
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 fn proof(label: &[u8], secret: &[u8; 16], listener: &[u8; 16], connector: &[u8; 16]) -> [u8; 32] {
@@ -242,11 +281,22 @@ mod tests {
     #[test]
     fn messages_bigger_than_a_chunk_arrive_whole() {
         let (host, joiner) = pair([1; 16], [1; 16]);
-        let (mut host, mut joiner) = (host.unwrap(), joiner.unwrap());
+        let (host, mut joiner) = (host.unwrap(), joiner.unwrap());
         let manifest = "x".repeat(crate::addons::loadshare::transfer::manifest::CHUNK_SIZE as usize * 2);
         let sender = thread::spawn(move || joiner.send_json(&manifest).map(|_| manifest));
+        let (_writer, mut host) = host.split();
+        host.set_frame_limit(MANIFEST_LIMIT);
         let received: String = host.recv_json().unwrap();
         assert_eq!(received, sender.join().unwrap().unwrap());
+    }
+
+    #[test]
+    fn frames_beyond_the_limit_are_refused() {
+        let (host, joiner) = pair([1; 16], [1; 16]);
+        let ((mut writer, _host), (_joiner, mut reader)) = (host.unwrap().split(), joiner.unwrap().split());
+        reader.set_frame_limit(8);
+        writer.send(&mut [0; 9]).unwrap();
+        assert_eq!(reader.recv(&mut Vec::new()).unwrap_err().kind(), io::ErrorKind::InvalidData);
     }
 
     #[test]

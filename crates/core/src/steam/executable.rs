@@ -35,7 +35,9 @@ impl SteamExecutable {
 
     /// Makes Steam open its loopback client controls on every start, however
     /// it is started, as `-cef-enable-debugging` does for one start. Network
-    /// pause needs them. Best effort: Steam's folder may not be writable.
+    /// pause needs them. Called once the user pauses or restarts Steam here,
+    /// never just for opening the app: any local program can use the controls
+    /// while Steam runs. Best effort: Steam's folder may not be writable.
     pub fn enable_controls_on_every_start(&self) {
         let Some(folder) = self.0.parent() else { return };
         let marker = folder.join(".cef-enable-remote-debugging");

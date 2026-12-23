@@ -2,6 +2,7 @@
 
 pub mod download;
 pub mod manifest;
+pub mod placement;
 pub mod progress;
 pub mod receiver;
 pub mod speed;

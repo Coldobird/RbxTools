@@ -11,8 +11,16 @@ use std::net::SocketAddrV6;
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Hello {
     /// A member reaching another: who it is this session, who it is for
-    /// good (`key`), and the port where it accepts connections.
-    Member { id: u32, key: String, name: String, port: u16 },
+    /// good (`key`), the port where it accepts connections, and the group's
+    /// name, unless it's still joining. Older versions don't send the name.
+    Member {
+        id: u32,
+        key: String,
+        name: String,
+        port: u16,
+        #[serde(default)]
+        group: String,
+    },
     /// Link `index` of `links` parallel links of one download of `item`.
     Download { item: String, session: u64, index: usize, links: usize },
 }
@@ -24,8 +32,15 @@ pub enum Mesh {
     /// over every link, and when a joiner learns the name; older versions ignore those.
     Welcome { group: String, id: u32, key: String, name: String, port: u16 },
     /// What the sender shares and which members it's linked to, sent after
-    /// every change. A higher `sequence` is newer.
-    State { sequence: u64, items: Vec<ItemInfo>, members: Vec<(u32, SocketAddrV6)> },
+    /// every change. A higher `sequence` is newer. `group` is the group's
+    /// name, if the sender knows it; older versions don't send it.
+    State {
+        sequence: u64,
+        items: Vec<ItemInfo>,
+        members: Vec<(u32, SocketAddrV6)>,
+        #[serde(default)]
+        group: String,
+    },
     Ping,
     Bye,
 }

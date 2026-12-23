@@ -160,12 +160,12 @@ impl LoadShareService {
                 // which resumes through the saved progress instead of staying a dead row.
                 state.downloads.retain(|d| {
                     d.group != group.id
-                        || d.name != info.name
-                        || items.iter().any(|i| i.id == d.item)
+                        || d.item.name != info.name
+                        || items.iter().any(|i| i.id == d.item.id)
                         || d.is_active()
                         || d.transfer().phase() == DownloadPhase::Done
                 });
-                let download = Download::new(info.id.clone(), group.id.clone(), info.name.clone(), owner, state.save_folder());
+                let download = Download::new(info, group.id.clone(), owner, state.save_folder());
                 state.downloads.push(download.clone());
                 download
             }
@@ -196,16 +196,14 @@ impl LoadShareService {
     pub fn open_save_folder(&self) -> Result<(), Error> {
         let folder = self.state.lock().unwrap().save_folder();
         std::fs::create_dir_all(&folder)?;
-        std::process::Command::new("explorer.exe").arg(&folder).spawn()?;
-        Ok(())
+        open_folder(&folder)
     }
 
     /// Opens the folder a download saves in, which the save folder may no longer be.
     pub fn show_download(&self, item: &str) -> Result<(), Error> {
         let state = self.state.lock().unwrap();
         let download = state.download(item).ok_or("That download isn't listed anymore.")?;
-        std::process::Command::new("explorer.exe").arg(download.folder()).spawn()?;
-        Ok(())
+        open_folder(download.folder())
     }
 
     pub fn status(&self) -> LoadShareStatus {
@@ -272,7 +270,7 @@ impl State {
     /// The current group's download of `item`.
     fn download(&self, item: &str) -> Option<&Arc<Download>> {
         let group = self.group.as_ref()?;
-        self.downloads.iter().find(|d| d.group == group.id && d.item == item)
+        self.downloads.iter().find(|d| d.group == group.id && d.item.id == item)
     }
 
     /// The status the interface shows. Samples speeds, so it needs `&mut`.
@@ -299,17 +297,18 @@ impl State {
     /// tells it, which can be just after the group connected.
     fn group_name(&self, group: &Group) -> String {
         let saved = self.settings.get().group(&group.id).map(|s| s.name.clone());
-        saved.filter(|name| !name.is_empty()).unwrap_or_else(|| group.name())
+        saved.filter(|name| !group::is_unnamed(name)).unwrap_or_else(|| group.name())
     }
 
     /// Saves `group` with where its members were reached and who they are,
     /// so it finds them next time even if the code's member is away.
     fn remember(&mut self, group: &Group) -> Result<(), Error> {
         let saved = self.settings.get().group(&group.id);
-        let mut members: Vec<KnownMember> = group.members().into_iter().skip(1).map(|m| KnownMember { key: m.key, name: m.name }).collect();
-        for known in saved.map_or(&[][..], |s| &s.members[..]) {
+        let online = group.members().into_iter().skip(1).map(|m| KnownMember { key: m.key, name: m.name });
+        let mut members: Vec<KnownMember> = Vec::new();
+        for known in online.chain(saved.map_or(&[][..], |s| &s.members[..]).iter().cloned()) {
             if members.len() < MEMBER_LIMIT && members.iter().all(|m| m.key != known.key) {
-                members.push(known.clone());
+                members.push(known);
             }
         }
         let entry = SavedGroup {
@@ -369,13 +368,13 @@ impl State {
         let phase = transfer.phase();
         let done = transfer.done();
         DownloadStatus {
-            item: download.item.clone(),
-            name: download.name.clone(),
+            item: download.item.id.clone(),
+            name: download.item.name.clone(),
             owner: download.owner.clone(),
             phase: if transfer.is_active() && transfer.is_paused() { DownloadPhase::Pausing } else { phase },
             total_bytes: transfer.total(),
             done_bytes: done,
-            bytes_per_second: self.speed(&download.item, done, phase),
+            bytes_per_second: self.speed(&download.item.id, done, phase),
             file_count: transfer.files(),
             error: transfer.error(),
         }
@@ -398,6 +397,13 @@ fn shown_name(name: String) -> String {
     } else {
         name
     }
+}
+
+/// Shows `folder` in Windows' own Explorer, by its full path so that nothing
+/// beside this app can take its place.
+fn open_folder(folder: &std::path::Path) -> Result<(), Error> {
+    std::process::Command::new(crate::win32::windows_folder().join("explorer.exe")).arg(folder).spawn()?;
+    Ok(())
 }
 
 fn member_name(members: &[MemberInfo], id: u32) -> String {

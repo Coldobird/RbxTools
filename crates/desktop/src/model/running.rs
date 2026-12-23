@@ -11,7 +11,8 @@ pub enum Action {
 }
 
 impl Action {
-    /// Restart and network control may overlap each other, but nothing else.
+    /// A restart may start during a network change, which it waits for;
+    /// nothing else overlaps.
     fn controls_steam(self) -> bool {
         matches!(self, Self::Restart | Self::Network)
     }
@@ -32,7 +33,7 @@ impl RunningActions {
     }
 
     pub fn can_start(&self, next: Action) -> bool {
-        !self.has(next) && (self.is_idle() || (next.controls_steam() && self.0.iter().all(|action| action.controls_steam())))
+        !self.has(next) && (self.is_idle() || (next == Action::Restart && self.0.iter().all(|action| action.controls_steam())))
     }
 
     pub fn with(&self, action: Action) -> Self {
@@ -70,10 +71,10 @@ mod tests {
     use super::{Action::*, RunningActions};
 
     #[test]
-    fn allows_the_steam_pair_and_rejects_duplicate_or_exclusive_actions() {
+    fn allows_a_restart_during_a_network_change_and_rejects_every_other_overlap() {
         assert!(RunningActions::default().can_start(Restart));
         assert!(RunningActions::of(&[Network]).can_start(Restart));
-        assert!(RunningActions::of(&[Restart]).can_start(Network));
+        assert!(!RunningActions::of(&[Restart]).can_start(Network));
         assert!(!RunningActions::of(&[Restart]).can_start(Restart));
         assert!(!RunningActions::of(&[Network]).can_start(Network));
         for exclusive in [Path, InstallUpdate, CheckUpdate] {
