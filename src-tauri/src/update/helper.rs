@@ -31,7 +31,8 @@ pub const HELPER_FLAG: &str = "--rbx-apply-update";
 /// Starts the new version, which then confirms it started.
 pub const STARTED_FLAG: &str = "--rbx-updated";
 
-const APP_EXIT_DEADLINE_MS: u32 = 60_000;
+/// Closing the app can take a while: it brings a paused Steam back online first.
+const APP_EXIT_DEADLINE_MS: u32 = 180_000;
 const NEW_VERSION_START_DEADLINE: Duration = Duration::from_secs(30);
 const RENAME_RETRY_DEADLINE: Duration = Duration::from_secs(5);
 
@@ -169,12 +170,24 @@ impl UpdateHelper {
     fn report_failure(&self, error: &Error) {
         self.staging.record_error(error.message());
         if !self.staging.has(Marker::Exited) {
+            // The app never closed, so nothing changed. Before Ready the app
+            // itself still removes the folder; after it, its next start does.
+            if self.staging.has(Marker::Ready) {
+                let _ = self.staging.mark(Marker::Done);
+            }
             return;
         }
         let (message, title) = (wide(error.message()), wide("RBX Tools update"));
         // SAFETY: both strings are NUL-terminated and outlive the call.
         unsafe { MessageBoxW(std::ptr::null_mut(), message.as_ptr(), title.as_ptr(), 0) };
+        self.restart_previous_version();
+    }
+
+    /// After a rollback the app is whole again: lets its next start remove
+    /// this folder, and starts it. Otherwise the folder holds the only copy.
+    fn restart_previous_version(&self) {
         if !self.staging.backup_executable().exists() {
+            let _ = self.staging.mark(Marker::Done);
             let _ = Command::new(&self.plan.target).spawn();
         }
     }

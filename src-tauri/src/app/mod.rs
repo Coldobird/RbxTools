@@ -70,10 +70,14 @@ pub fn run() {
             timings::mark("app.ready");
             update::complete_startup();
         }
-        RunEvent::ExitRequested { .. } => timings::mark("app.exit.requested"),
+        RunEvent::ExitRequested { .. } => {
+            timings::mark("app.exit.requested");
+            // Before the exit itself, which lets a second copy of the app start.
+            app.state::<AppService>().hand_back_steam();
+        }
         RunEvent::Exit => {
             timings::mark("app.exit");
-            app.state::<AppService>().resume_network_on_exit();
+            app.state::<AppService>().hand_back_steam();
             addons::shutdown(app);
         }
         _ => {}

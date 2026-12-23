@@ -11,7 +11,9 @@ the next login waits for a refill. Reproduced: 12 rapid reconnects, then a 66 s 
 
 ## What the app does now
 
-Steam runs with `-cef-enable-debugging` (RBX Tools' Restart Steam adds it). RBX Tools uses the
+Steam runs with `-cef-enable-debugging` (RBX Tools' Restart Steam adds it). The first pause or restart
+from RBX Tools also creates an empty `.cef-enable-remote-debugging` file in Steam's folder, which
+does the same on every later start, however Steam is started. Opening RBX Tools alone doesn't. RBX Tools uses the
 loopback DevTools endpoint (`127.0.0.1:8080`, `SharedJSContext`) — see `src-tauri/src/steam/offline.rs`.
 
 | Action | Control | Measured |
@@ -35,5 +37,9 @@ no crash, no game API stall over 340 ms. Admin rights and WFP are no longer need
 ## Limits
 
 - The family-sharing lock itself was not reproducible here (needs another family member playing).
-- The DevTools port lets any local process control Steam while it is open.
-- Closing RBX Tools brings a paused Steam back online.
+- The DevTools port lets any local process control Steam while it is open: from the first pause or
+  restart on, that is whenever Steam runs, even without RBX Tools, and it takes port 8080. To close it for
+  good, delete `.cef-enable-remote-debugging` from Steam's folder and restart Steam; the next pause
+  or restart from RBX Tools creates it again. Uninstalling RBX Tools doesn't remove it.
+- Closing RBX Tools brings a paused Steam back online. If Steam is closed or unreachable then, the pause
+  is kept in `settings.json` and shown at the next start.

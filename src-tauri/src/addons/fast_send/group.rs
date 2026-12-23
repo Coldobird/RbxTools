@@ -7,12 +7,13 @@
 
 use super::code::GroupCode;
 use super::directory::{Directory, Listing};
+use super::gate::{Gate, Pass};
 use super::link::{LinkWriter, SecureLink, SILENCE_LIMIT};
 use super::net::{self, Target};
 use super::protocol::{clip_name, Hello, ItemInfo, MemberInfo, Mesh, Upload};
 use super::upload::Shares;
 use serde::Serialize;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::net::{Shutdown, SocketAddr, SocketAddrV6, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -36,6 +37,22 @@ const LOOK_UP_TOGETHER: Duration = Duration::from_secs(10 * 60);
 const READDRESS_INTERVAL: Duration = Duration::from_secs(60);
 /// The most addresses a group remembers.
 const ADDRESS_LIMIT: usize = 16;
+/// Connections still proving they know the code, and all open ones: in total
+/// and from one network. A download holds one for each of its links.
+const HANDSHAKES: (usize, usize) = (128, 32);
+const CONNECTIONS: (usize, usize) = (1024, 256);
+/// The most a member's word is taken for: members it knows, and items it shares.
+const STATE_MEMBERS: usize = 64;
+const STATE_ITEMS: usize = 1000;
+/// The longest file name Windows allows, in characters.
+const ITEM_NAME_LIMIT: usize = 255;
+/// The longest member key; this app's have 32 characters.
+const KEY_LIMIT: usize = 64;
+/// The most addresses tried at the same time that members told of: in total
+/// and by one member. Those this member knows itself always have room.
+const TOLD_DIALS: (usize, usize) = (32, 16);
+/// The name of a group whose members never said it.
+const UNNAMED_GROUP: &str = "LoadShare group";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -58,14 +75,26 @@ pub struct Identity {
 
 /// Another member online, as it last described itself.
 struct Peer {
+    /// The id it goes by. Here it's listed under another one if that was taken.
+    claimed: u32,
     key: String,
     name: String,
     /// Where it accepts connections.
     address: SocketAddrV6,
-    items: Vec<ItemInfo>,
+    /// With when each was first listed: an item's id belongs to whoever
+    /// listed it first, so nobody can pass theirs off as someone else's.
+    items: Vec<(u64, ItemInfo)>,
     /// Its latest state's number; it may arrive over two links at once.
     sequence: u64,
     links: usize,
+}
+
+impl Peer {
+    /// Whether this is the member `claimed` at `address`. Members know each
+    /// other's id and key, so only the address tells who is really speaking.
+    fn is(&self, claimed: u32, address: &SocketAddrV6) -> bool {
+        self.claimed == claimed && same_place(&self.address, address)
+    }
 }
 
 pub struct Group {
@@ -93,9 +122,12 @@ pub struct Group {
     links: Mutex<Vec<(u64, LinkWriter)>>,
     next_link: AtomicU64,
     sequence: AtomicU64,
+    /// Counts the items other members list.
+    arrivals: AtomicU64,
     /// Where members were reached, most recent first.
     known: Mutex<Vec<SocketAddrV6>>,
-    dialing: Mutex<HashSet<SocketAddrV6>>,
+    /// The addresses being tried, with the member who told of each, if any.
+    dialing: Mutex<HashMap<SocketAddrV6, Option<u32>>>,
     sockets: Mutex<Vec<(SocketAddr, TcpStream)>>,
 }
 
@@ -135,8 +167,9 @@ impl Group {
             links: Mutex::new(Vec::new()),
             next_link: AtomicU64::new(0),
             sequence: AtomicU64::new(0),
+            arrivals: AtomicU64::new(0),
             known: Mutex::new(Vec::new()),
-            dialing: Mutex::new(HashSet::new()),
+            dialing: Mutex::new(HashMap::new()),
             sockets: Mutex::new(Vec::new()),
         });
         for address in known.into_iter().rev() {
@@ -146,7 +179,7 @@ impl Group {
         if joining {
             // Under way before the directory is read, so the join can't fail first.
             for address in group.addresses() {
-                group.dial(address);
+                group.dial(address, None);
             }
         }
         group.keep_alive();
@@ -210,10 +243,13 @@ impl Group {
         members
     }
 
-    /// Your items, then everyone else's.
+    /// Your items, then everyone else's, oldest first.
     pub fn items(&self) -> Vec<ItemInfo> {
         let mut items = self.my_items.lock().unwrap().clone();
-        items.extend(self.peers.lock().unwrap().values().flat_map(|p| p.items.iter().cloned()));
+        let mut theirs: Vec<_> = self.peers.lock().unwrap().values().flat_map(|p| p.items.iter().cloned()).collect();
+        theirs.sort_by_key(|(arrival, _)| *arrival);
+        let mut taken: HashSet<String> = items.iter().map(|item| item.id.clone()).collect();
+        items.extend(theirs.into_iter().map(|(_, item)| item).filter(|item| taken.insert(item.id.clone())));
         items
     }
 
@@ -244,13 +280,26 @@ impl Group {
     fn listen(self: &Arc<Self>, listener: TcpListener) -> io::Result<()> {
         listener.set_nonblocking(true)?;
         let this = self.clone();
+        let handshakes = Gate::new(HANDSHAKES.0, HANDSHAKES.1);
+        let connections = Gate::new(CONNECTIONS.0, CONNECTIONS.1);
         thread::spawn(move || {
             while !this.closed.load(Ordering::Relaxed) {
                 match listener.accept() {
-                    Ok((stream, address)) => {
+                    // The listener is IPv6 only.
+                    Ok((stream, SocketAddr::V6(peer))) => {
+                        let (Some(handshake), Some(connection)) = (handshakes.enter(peer.ip()), connections.enter(peer.ip())) else { continue };
                         let this = this.clone();
-                        thread::spawn(move || this.welcome(stream, address));
+                        // Without a free thread the connection is dropped.
+                        let _ = thread::Builder::new().spawn(move || {
+                            // Strangers and wrong codes fail here.
+                            let link = SecureLink::accept(stream, &this.secret);
+                            drop(handshake);
+                            if let Ok(link) = link {
+                                this.welcome(link, peer, connection);
+                            }
+                        });
                     }
+                    Ok(_) => {}
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(100)),
                     Err(_) => thread::sleep(Duration::from_millis(500)),
                 }
@@ -259,40 +308,81 @@ impl Group {
         Ok(())
     }
 
-    /// Handles one incoming connection: a member reaching this one, or a download.
-    fn welcome(self: &Arc<Self>, stream: TcpStream, address: SocketAddr) {
-        // The listener is IPv6 only. Strangers and wrong codes fail the
-        // handshake and are dropped.
-        let SocketAddr::V6(peer) = address else { return };
-        let Ok(mut link) = SecureLink::accept(stream, &self.secret) else { return };
+    /// Handles one incoming connection: a member reaching this one, or a
+    /// download. It counts as open until `pass` is dropped.
+    fn welcome(self: &Arc<Self>, mut link: SecureLink, peer: SocketAddrV6, pass: Pass) {
         if link.stream().set_read_timeout(Some(WELCOME_TIMEOUT)).is_err() {
             return;
         }
         match link.recv_json::<Hello>() {
-            Ok(Hello::Member { id, key, name, port }) if id != self.me => {
+            Ok(Hello::Member { id, key, name, port, group }) if id != self.me => {
+                self.learn_name(&group);
                 if link.send_json(&self.welcome_message()).is_ok() {
-                    self.attach(link, id, key, &name, SocketAddrV6::new(*peer.ip(), port, 0, 0));
+                    self.attach(link, id, key, &name, SocketAddrV6::new(*peer.ip(), port, 0, 0), None);
                 }
             }
             Ok(Hello::Download { item, session, index, links }) => {
                 // An edited file isn't the shared one anymore, so it stops being shared.
-                // Checked once per download, on the link that offers it.
-                if index == 0 && self.shares.get(&item).is_some_and(|share| !share.unchanged()) {
-                    self.unshare(&item);
+                // Checked on the link that offers it, and again if sending failed.
+                if index == 0 && self.unshare_if_changed(&item) {
                     let _ = link.send_json(&Upload::Changed);
                     return;
                 }
-                let _ = self.shares.serve(link, &item, session, index, links);
+                if self.shares.serve(link, pass, &item, session, index, links).is_err() && index == 0 {
+                    self.unshare_if_changed(&item);
+                }
             }
             _ => {}
         }
     }
 
+    /// Stops sharing `item` if its files changed since, and says whether it did.
+    fn unshare_if_changed(&self, item: &str) -> bool {
+        let changed = self.shares.get(item).is_some_and(|share| !share.unchanged());
+        if changed {
+            self.unshare(item);
+        }
+        changed
+    }
+
+    /// The group's name as told to the others: nothing while this member
+    /// doesn't know it, so a stand-in never spreads.
+    fn known_name(&self) -> String {
+        Some(self.name()).filter(|name| name != UNNAMED_GROUP).unwrap_or_default()
+    }
+
+    /// Takes the group's name from a member, unless this one knows it already.
+    /// Returns whether it was news.
+    fn learn_name(&self, name: &str) -> bool {
+        let name = clip_name(name);
+        let mut mine = self.name.lock().unwrap();
+        let news = !name.is_empty() && *mine != name && is_unnamed(&mine);
+        if news {
+            *mine = name;
+        }
+        news
+    }
+
+    /// Whether a member could be at `address`: only on the internet, so nobody
+    /// can point this computer at itself or its own network. A group that runs
+    /// on loopback itself stays there.
+    fn is_reachable(&self, address: &SocketAddrV6) -> bool {
+        net::is_global(address.ip()) || (address.ip().is_loopback() && self.address().ip().is_loopback())
+    }
+
     /// Reaches the member at `address` in the background, once at a time.
-    /// While joining, a failure ends the join.
-    fn dial(self: &Arc<Self>, address: SocketAddrV6) {
-        if !self.dialing.lock().unwrap().insert(address) {
-            return;
+    /// While joining, a failure ends the join. `teller` is the member who
+    /// told of the address, if one did.
+    fn dial(self: &Arc<Self>, address: SocketAddrV6, teller: Option<u32>) {
+        {
+            let mut dialing = self.dialing.lock().unwrap();
+            let told = dialing.values().flatten().count();
+            let by_teller = dialing.values().flatten().filter(|by| Some(**by) == teller).count();
+            let full = teller.is_some() && (told >= TOLD_DIALS.0 || by_teller >= TOLD_DIALS.1);
+            if full || !self.is_reachable(&address) || dialing.contains_key(&address) {
+                return;
+            }
+            dialing.insert(address, teller);
         }
         let this = self.clone();
         thread::spawn(move || {
@@ -307,7 +397,7 @@ impl Group {
 
     fn reach(self: &Arc<Self>, address: SocketAddrV6) -> io::Result<()> {
         let Identity { key, name } = &self.identity;
-        let hello = Hello::Member { id: self.me, key: key.clone(), name: name.clone(), port: self.address().port() };
+        let hello = Hello::Member { id: self.me, key: key.clone(), name: name.clone(), port: self.address().port(), group: self.known_name() };
         let mut link = net::open(address, &self.secret, &hello, Target::Member)?;
         link.stream().set_read_timeout(Some(WELCOME_TIMEOUT))?;
         let Mesh::Welcome { group, id, key, name, port } = link.recv_json::<Mesh>()? else {
@@ -316,24 +406,41 @@ impl Group {
         if id == self.me {
             return Err(io::Error::other("That's your own code. Paste a code from someone else in the group."));
         }
-        {
-            let mut mine = self.name.lock().unwrap();
-            if mine.is_empty() {
-                *mine = clip_name(&group);
-            }
-        }
-        self.attach(link, id, key, &name, SocketAddrV6::new(*address.ip(), port, 0, 0));
+        self.learn_name(&group);
+        self.attach(link, id, key, &name, SocketAddrV6::new(*address.ip(), port, 0, 0), Some(address));
         Ok(())
     }
 
     /// The answer to a member reaching this one.
     fn welcome_message(&self) -> Mesh {
         let Identity { key, name } = &self.identity;
-        Mesh::Welcome { group: self.name(), id: self.me, key: key.clone(), name: name.clone(), port: self.address().port() }
+        Mesh::Welcome { group: self.known_name(), id: self.me, key: key.clone(), name: name.clone(), port: self.address().port() }
     }
 
-    /// Follows member `id` over `link` until the link ends.
-    fn attach(self: &Arc<Self>, link: SecureLink, id: u32, key: String, name: &str, address: SocketAddrV6) {
+    /// Lists the member who says it's `claimed` at `address`, and returns the
+    /// id it has here. Another link to a member already listed counts for it;
+    /// someone else using its id is listed on their own.
+    fn admit(&self, claimed: u32, key: String, name: &str, address: SocketAddrV6) -> u32 {
+        let mut peers = self.peers.lock().unwrap();
+        if let Some((id, known)) = peers.iter_mut().find(|(_, p)| p.key == key && p.is(claimed, &address)) {
+            known.links += 1;
+            return *id;
+        }
+        let mut id = claimed;
+        while id == self.me || peers.contains_key(&id) {
+            id = u32::from_le_bytes(super::link::random_bytes::<4>());
+        }
+        peers.insert(id, Peer { claimed, key, name: clip_name(name), address, items: Vec::new(), sequence: 0, links: 1 });
+        id
+    }
+
+    /// Follows the member `claimed` over `link` until the link ends. `dialed` is
+    /// the address this member was reached at, if it didn't come by itself.
+    fn attach(self: &Arc<Self>, link: SecureLink, claimed: u32, key: String, name: &str, address: SocketAddrV6, dialed: Option<SocketAddrV6>) {
+        // Keys are saved, so nobody may fill the settings with one.
+        if key.len() > KEY_LIMIT {
+            return;
+        }
         let Ok(peer) = link.stream().peer_addr() else { return };
         self.track(link.stream());
         let (writer, mut reader) = link.split();
@@ -343,25 +450,28 @@ impl Group {
         }
         let number = self.next_link.fetch_add(1, Ordering::Relaxed);
         self.links.lock().unwrap().push((number, writer));
-        self.peers
-            .lock()
-            .unwrap()
-            .entry(id)
-            .or_insert_with(|| Peer { key, name: clip_name(name), address, items: Vec::new(), sequence: 0, links: 0 })
-            .links += 1;
+        let id = self.admit(claimed, key, name, address);
         self.remember(address);
-        {
-            // Under the phase lock, so a leave can't be overwritten.
-            let mut phase = self.phase.lock().unwrap();
-            if *phase == GroupPhase::Connecting && !self.closed.load(Ordering::SeqCst) {
-                *phase = GroupPhase::Connected;
-            }
+        // A join waits for a member who knows the group's name.
+        if !self.name().is_empty() {
+            self.joined();
+        }
+        if let Some(dialed) = dialed {
+            // Reached: a join needn't wait for the link to end.
+            self.dialing.lock().unwrap().remove(&dialed);
+            self.fail_if_nobody_answered();
         }
         // Everyone else learns of the new member, and it learns what's shared.
         self.broadcast();
         loop {
             match reader.recv_json::<Mesh>() {
-                Ok(Mesh::State { sequence, items, members }) => self.follow(id, sequence, items, &members),
+                Ok(Mesh::State { sequence, items, members, group }) => {
+                    if self.learn_name(&group) {
+                        self.joined();
+                        self.broadcast();
+                    }
+                    self.follow(id, sequence, items, &members);
+                }
                 Ok(Mesh::Ping | Mesh::Welcome { .. }) => {}
                 Ok(Mesh::Bye) | Err(_) => break,
             }
@@ -377,6 +487,14 @@ impl Group {
         }
     }
 
+    fn joined(&self) {
+        // Under the phase lock, so a leave can't be overwritten.
+        let mut phase = self.phase.lock().unwrap();
+        if *phase == GroupPhase::Connecting && !self.closed.load(Ordering::SeqCst) {
+            *phase = GroupPhase::Connected;
+        }
+    }
+
     /// Takes member `id`'s newest state, and reaches the members it knows.
     fn follow(self: &Arc<Self>, id: u32, sequence: u64, items: Vec<ItemInfo>, members: &[(u32, SocketAddrV6)]) {
         {
@@ -386,11 +504,20 @@ impl Group {
                 return;
             }
             peer.sequence = sequence;
-            peer.items = items.into_iter().map(|item| ItemInfo { owner: id, ..item }).collect();
+            let listed: HashMap<String, u64> = peer.items.drain(..).map(|(arrival, item)| (item.id, arrival)).collect();
+            peer.items = items
+                .into_iter()
+                .filter(|item| item.name.chars().count() <= ITEM_NAME_LIMIT)
+                .take(STATE_ITEMS)
+                .map(|item| {
+                    let arrival = listed.get(&item.id).copied().unwrap_or_else(|| self.arrivals.fetch_add(1, Ordering::Relaxed));
+                    (arrival, ItemInfo { owner: id, ..item })
+                })
+                .collect();
         }
-        for &(member, address) in members {
-            if member != self.me && !self.peers.lock().unwrap().contains_key(&member) {
-                self.dial(address);
+        for &(member, address) in members.iter().take(STATE_MEMBERS) {
+            if member != self.me && !self.peers.lock().unwrap().values().any(|p| p.is(member, &address)) {
+                self.dial(address, Some(id));
             }
         }
     }
@@ -399,12 +526,11 @@ impl Group {
     /// Numbered while holding the links, so a newer state is never sent first.
     fn broadcast(&self) {
         let mut links = self.links.lock().unwrap();
-        let state = Mesh::State {
-            sequence: self.sequence.fetch_add(1, Ordering::Relaxed) + 1,
-            items: self.my_items.lock().unwrap().clone(),
-            members: self.peers.lock().unwrap().iter().map(|(id, p)| (*id, p.address)).collect(),
-        };
-        send_all(&mut links, &state);
+        // One lock at a time besides the links: others take these too.
+        let items = self.my_items.lock().unwrap().clone();
+        let members = self.peers.lock().unwrap().values().map(|p| (p.claimed, p.address)).collect();
+        let sequence = self.sequence.fetch_add(1, Ordering::Relaxed) + 1;
+        send_all(&mut links, &Mesh::State { sequence, items, members, group: self.known_name() });
     }
 
     /// Keeps `address` as the most recent place a member was reached.
@@ -434,7 +560,7 @@ impl Group {
                     retried = Some(Instant::now());
                     let online: Vec<_> = this.peers.lock().unwrap().values().map(|p| p.address).collect();
                     for address in this.addresses().into_iter().filter(|a| !online.contains(a)) {
-                        this.dial(address);
+                        this.dial(address, None);
                     }
                 }
                 thread::sleep(Duration::from_millis(250));
@@ -448,6 +574,12 @@ impl Group {
         let waiting = !self.looked_up.load(Ordering::SeqCst) || !self.dialing.lock().unwrap().is_empty();
         if waiting || self.phase() != GroupPhase::Connecting {
             return;
+        }
+        if !self.peers.lock().unwrap().is_empty() {
+            // Linked, but nobody could say the name: they're joining too, or
+            // use an older version. It's learned once someone knows it.
+            self.learn_name(UNNAMED_GROUP);
+            return self.joined();
         }
         let error = self.join_error.lock().unwrap().clone();
         self.close(GroupPhase::Failed, Some(error.unwrap_or_else(|| net::NOBODY_ONLINE.into())));
@@ -485,11 +617,11 @@ impl Group {
     /// Reaches every member in the directory that isn't online here.
     fn reach_listed(self: &Arc<Self>) {
         let listings = self.directory.look_up();
-        let online: Vec<String> = self.peers.lock().unwrap().values().map(|p| p.key.clone()).collect();
         let me = self.address();
         for listing in listings {
-            if listing.key != self.identity.key && listing.address != me && !online.contains(&listing.key) {
-                self.dial(listing.address);
+            let is_online = self.peers.lock().unwrap().values().any(|p| p.key == listing.key && same_place(&p.address, &listing.address));
+            if listing.key != self.identity.key && listing.address != me && !is_online {
+                self.dial(listing.address, None);
             }
         }
         self.looked_up.store(true, Ordering::SeqCst);
@@ -541,6 +673,17 @@ impl Group {
             let _ = socket.shutdown(Shutdown::Both);
         }
     }
+}
+
+/// Whether two addresses are one computer's: the same port in the same home
+/// network, as Windows also connects from temporary addresses there.
+fn same_place(a: &SocketAddrV6, b: &SocketAddrV6) -> bool {
+    a.port() == b.port() && a.ip().octets()[..8] == b.ip().octets()[..8]
+}
+
+/// Whether `name` only stands in for a group's real name.
+pub fn is_unnamed(name: &str) -> bool {
+    name.is_empty() || name == UNNAMED_GROUP
 }
 
 /// Sends `message` to every member. A member it can't reach is cut off,

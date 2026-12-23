@@ -1,12 +1,13 @@
 /** Every user action that can keep the app busy. */
 export type ActionName = "restart" | "network" | "path" | "check-update" | "install-update";
 
-/** Steam actions that may overlap each other, but nothing else. */
+/** Steam actions. A restart may start during a network change, which it waits for; nothing else overlaps. */
 const steamActions: ReadonlySet<ActionName> = new Set(["restart", "network"]);
 
 /**
- * The actions running now, oldest first, and which may start next. Restart
- * and network control can overlap; every other action runs alone. Immutable:
+ * The actions running now, oldest first, and which may start next. Steam can
+ * be restarted during a network change, but its network can't change during a
+ * restart; every other action runs alone. Immutable:
  * starting or finishing an action returns a new value.
  */
 export class RunningActions {
@@ -24,7 +25,7 @@ export class RunningActions {
   canStart(next: ActionName): boolean {
     if (this.has(next)) return false;
     if (this.isIdle) return true;
-    return steamActions.has(next) && this.names.every(name => steamActions.has(name));
+    return next === "restart" && this.names.every(name => steamActions.has(name));
   }
 
   with(name: ActionName): RunningActions {

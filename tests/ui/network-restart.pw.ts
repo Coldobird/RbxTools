@@ -18,7 +18,7 @@ test("last confirmed labels give way to a confirmed Steam shutdown", async ({ pa
   }
 });
 
-test("restart reports each phase and disables only its own action until UI loads", async ({ page }) => {
+test("restart reports each phase and disables the Steam controls until UI loads", async ({ page }) => {
   await page.clock.install();
   const panel = await TestViewPanel.open(page);
   const steam = new SteamyFriendsPage(page);
@@ -31,49 +31,41 @@ test("restart reports each phase and disables only its own action until UI loads
   await page.clock.runFor(650);
   await expect(steam.restartStatus).toHaveText("Loading UI…");
   await expect(steam.button("Loading UI…")).toBeDisabled();
-  await expect(steam.button("Stop network")).toBeEnabled();
+  await expect(steam.button("Stop network")).toBeDisabled();
   await expect(steam.notices).toHaveCount(0);
   await page.clock.runFor(650);
   await expect(steam.restartStatus).toHaveText("Loaded");
+  await expect(steam.button("Stop network")).toBeEnabled();
   await expect(steam.button("Restart Steam")).toBeEnabled();
   await expect(steam.notices).toHaveCount(0);
 });
 
-for (const first of ["restart", "network"] as const) {
-  test(`start and pause overlap with ${first} first without clearing the other action`, async ({ page }) => {
-    await page.clock.install();
-    const panel = await TestViewPanel.open(page);
-    const steam = new SteamyFriendsPage(page);
-    await panel.showPage("steamy");
-    await panel.simulateSteam("stopped");
-    await panel.hide();
-    await page.clock.pauseAt(new Date(Date.now() + 1000));
-    const start = steam.button("Start Steam");
-    const pause = steam.button("Stop network");
-    if (first === "restart") {
-      await start.click();
-      await expect(pause).toBeEnabled();
-      await pause.click();
-    } else {
-      await pause.click();
-      await expect(start).toBeEnabled();
-      await start.click();
-    }
-    await expect(steam.button("Restarting…")).toBeDisabled();
-    await expect(steam.button("Stop network")).toBeDisabled();
-    await page.clock.runFor(650);
-    await expect(steam.button("Loading UI…")).toBeDisabled();
-    await expect(steam.button("Restore and reconnect")).toBeEnabled();
-    await page.clock.runFor(650);
-    await expect(steam.button("Restart Steam")).toBeEnabled();
-    await expect(steam.networkHeading).toBeVisible();
-    await expect(steam.networkStatus).toContainText("Steam offline");
-    await panel.show();
-    await expect(panel.choice("Steam state")).toHaveValue("paused");
-  });
-}
+test("Steam can start during a pause without clearing it", async ({ page }) => {
+  await page.clock.install();
+  const panel = await TestViewPanel.open(page);
+  const steam = new SteamyFriendsPage(page);
+  await panel.showPage("steamy");
+  await panel.simulateSteam("stopped");
+  await panel.hide();
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  await steam.button("Stop network").click();
+  const start = steam.button("Start Steam");
+  await expect(start).toBeEnabled();
+  await start.click();
+  await expect(steam.button("Restarting…")).toBeDisabled();
+  await expect(steam.button("Stop network")).toBeDisabled();
+  await page.clock.runFor(650);
+  await expect(steam.button("Loading UI…")).toBeDisabled();
+  await expect(steam.button("Restore and reconnect")).toBeDisabled();
+  await page.clock.runFor(650);
+  await expect(steam.button("Restart Steam")).toBeEnabled();
+  await expect(steam.networkHeading).toBeVisible();
+  await expect(steam.networkStatus).toContainText("Steam offline");
+  await panel.show();
+  await expect(panel.choice("Steam state")).toHaveValue("paused");
+});
 
-test("restoring the network during UI loading does not unlock restart early", async ({ page }) => {
+test("a paused network can be restored only after the restart", async ({ page }) => {
   await page.clock.install();
   const panel = await TestViewPanel.open(page);
   const steam = new SteamyFriendsPage(page);
@@ -83,8 +75,12 @@ test("restoring the network during UI loading does not unlock restart early", as
   await page.clock.pauseAt(new Date(Date.now() + 1000));
   await steam.button("Restart Steam").click();
   await page.clock.runFor(650);
-  await steam.button("Restore and reconnect").click();
+  const restore = steam.button("Restore and reconnect");
   await expect(steam.button("Loading UI…")).toBeDisabled();
+  await expect(restore).toBeDisabled();
+  await page.clock.runFor(650);
+  await expect(restore).toBeEnabled();
+  await restore.click();
   await expect(steam.button("Restoring and reconnecting…")).toBeDisabled();
   await page.clock.runFor(650);
   await expect(steam.button("Restart Steam")).toBeEnabled();

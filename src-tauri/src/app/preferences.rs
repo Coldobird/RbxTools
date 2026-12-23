@@ -7,10 +7,14 @@ use std::{
     sync::Mutex,
 };
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Preferences {
     steam_path: Option<PathBuf>,
+    /// RBX Tools paused Steam's network and hasn't resumed it. Kept across
+    /// runs, because Steam's Offline Mode is too.
+    #[serde(default)]
+    network_paused: bool,
 }
 
 /// The user's settings, saved as `settings.json` in the app's config folder.
@@ -34,8 +38,22 @@ impl PreferencesStore {
         })
     }
 
+    pub fn network_paused(&self) -> bool {
+        self.lock().is_ok_and(|preferences| preferences.network_paused)
+    }
+
+    pub fn set_network_paused(&self, paused: bool) -> Result<(), Error> {
+        let mut preferences = self.lock()?;
+        if preferences.network_paused == paused {
+            return Ok(());
+        }
+        let next = Preferences { network_paused: paused, ..preferences.clone() };
+        self.save(&mut preferences, next)
+            .map_err(|e| format!("Could not save settings: {e}").into())
+    }
+
     /// Runs `resolve` with the saved Steam location and saves the location it
-    /// returns when that differs. Holding the lock throughout keeps a slow
+    /// returns when that differs; finding none keeps the saved one. Holding the lock throughout keeps a slow
     /// detection from overwriting a location the user just chose.
     pub fn resolve_steam_path<T>(
         &self,
@@ -43,8 +61,9 @@ impl PreferencesStore {
     ) -> Result<T, Error> {
         let mut preferences = self.lock()?;
         let (resolved, result) = resolve(preferences.steam_path.as_deref())?;
-        if resolved != preferences.steam_path {
-            self.save(&mut preferences, resolved)
+        if resolved.is_some() && resolved != preferences.steam_path {
+            let next = Preferences { steam_path: resolved, ..preferences.clone() };
+            self.save(&mut preferences, next)
                 .map_err(|e| format!("Could not save detected Steam location: {e}"))?;
         }
         Ok(result)
@@ -53,7 +72,8 @@ impl PreferencesStore {
     /// Saves a Steam location the user chose.
     pub fn set_steam_path(&self, steam: &SteamExecutable) -> Result<(), Error> {
         let mut preferences = self.lock()?;
-        self.save(&mut preferences, Some(steam.path().to_path_buf()))
+        let next = Preferences { steam_path: Some(steam.path().to_path_buf()), ..preferences.clone() };
+        self.save(&mut preferences, next)
             .map_err(|e| format!("Could not save settings: {e}").into())
     }
 
@@ -63,13 +83,10 @@ impl PreferencesStore {
             .map_err(|_| "Settings unavailable".into())
     }
 
-    fn save(
-        &self,
-        preferences: &mut Preferences,
-        steam_path: Option<PathBuf>,
-    ) -> std::io::Result<()> {
-        let next = Preferences { steam_path };
-        std::fs::write(&self.file, serde_json::to_vec_pretty(&next)?)?;
+    fn save(&self, preferences: &mut Preferences, next: Preferences) -> std::io::Result<()> {
+        let temporary = self.file.with_extension("tmp");
+        std::fs::write(&temporary, serde_json::to_vec_pretty(&next)?)?;
+        std::fs::rename(&temporary, &self.file)?;
         *preferences = next;
         Ok(())
     }
@@ -97,5 +114,23 @@ mod tests {
             })
             .unwrap();
         assert_eq!(saved.as_deref(), Some(steam.path()));
+
+        // Its drive may be unplugged; finding no Steam doesn't forget it.
+        reopened.resolve_steam_path(|_| Ok((None, ()))).unwrap();
+        let saved = reopened.resolve_steam_path(|saved| Ok((None, saved.map(Path::to_path_buf)))).unwrap();
+        assert_eq!(saved.as_deref(), Some(steam.path()));
+    }
+
+    #[test]
+    fn a_pause_survives_reopening_and_keeps_the_location() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("settings.json"), br#"{"steamPath":"C:\\Steam\\steam.exe"}"#).unwrap();
+        let store = PreferencesStore::open(folder.path()).unwrap();
+        assert!(!store.network_paused());
+        store.set_network_paused(true).unwrap();
+        let reopened = PreferencesStore::open(folder.path()).unwrap();
+        assert!(reopened.network_paused());
+        let saved = reopened.resolve_steam_path(|saved| Ok((None, saved.map(Path::to_path_buf)))).unwrap();
+        assert_eq!(saved, Some(PathBuf::from(r"C:\Steam\steam.exe")));
     }
 }

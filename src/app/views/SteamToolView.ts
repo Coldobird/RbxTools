@@ -95,7 +95,7 @@ export class SteamToolView extends StateView {
   }
 
   get canToggleNetwork(): boolean {
-    return !this.isChangingNetwork && this.steamControlsAvailable;
+    return !this.isChangingNetwork && !this.isRestartActionRunning && this.steamControlsAvailable;
   }
 
   // ── Tool summary (sidebar and library card) ──────────────────────────────

@@ -9,7 +9,9 @@
 //!
 //! `ClientConnectTokenBucketEnable 0` disables Steam's reconnect throttle, which
 //! otherwise delays reconnects by up to ~4 minutes after repeated connections.
-use super::{devtools::DevTools, executable::SteamExecutable, login::LoginChecker};
+use super::{
+    devtools::DevTools, executable::SteamExecutable, login::LoginChecker, login_users,
+};
 use crate::win32::Registry;
 use crate::{poll::poll_until, Error};
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -19,6 +21,14 @@ const STEAM_ENDPOINT: &str = "127.0.0.1:8080";
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(15);
 const REFUSAL_TIMEOUT: Duration = Duration::from_secs(3);
 const POLL: Duration = Duration::from_millis(50);
+
+/// A pause that didn't work.
+#[derive(Debug)]
+pub struct PauseFailure {
+    pub error: Error,
+    /// Steam may have gone offline anyway, and couldn't be brought back.
+    pub is_stuck: bool,
+}
 
 type Probe<T> = Box<dyn Fn() -> T + Send + Sync>;
 
@@ -63,10 +73,28 @@ impl OfflineSwitch {
     /// Disconnects Steam from its servers and confirms it is offline.
     /// Uses Offline Mode when no game runs; otherwise simulates network loss,
     /// which keeps the game running. `go_online` undoes either.
-    pub fn go_offline(&self) -> Result<(), Error> {
+    pub fn go_offline(&self) -> Result<(), PauseFailure> {
+        // Nothing changed yet when even connecting fails.
+        let mut client = self.connect().map_err(|error| PauseFailure { error, is_stuck: false })?;
+        self.disconnect(&mut client).map_err(|error| {
+            // On a new connection: the failure may be a lost one.
+            drop(client);
+            PauseFailure { error, is_stuck: self.undo_offline().is_err() }
+        })
+    }
+
+    /// Undoes both ways of going offline, or a late Offline Mode would
+    /// outlive a failed pause.
+    fn undo_offline(&self) -> Result<(), Error> {
         let mut client = self.connect()?;
+        client.console("net_fake_state normal")?;
+        client.eval("SteamClient.User.GoOnline(), true")?;
+        Ok(())
+    }
+
+    fn disconnect(&self, client: &mut DevTools) -> Result<(), Error> {
         client.console("ClientConnectTokenBucketEnable 0")?;
-        if !self.game_running(&mut client)? {
+        if !self.game_running(client)? {
             client.eval("SteamClient.User.GoOffline(), true")?;
             // Steam saves Offline Mode at once unless it refused (a game started).
             if poll_until(REFUSAL_TIMEOUT, POLL, || self.offline_mode_saved())
@@ -77,19 +105,24 @@ impl OfflineSwitch {
         }
         client.console("net_fake_state NoLAN")?;
         if !self.wait_for_login(false) {
-            let _ = client.console("net_fake_state normal");
             return Err("Steam did not go offline. Try again.".into());
         }
         Ok(())
     }
 
-    /// Before a Steam restart: switch to Offline Mode so the new session starts offline.
-    pub fn keep_offline_through_restart(&self) -> Result<(), Error> {
-        let mut client = self.connect()?;
+    /// Before a Steam restart: switch to Offline Mode so the new session starts
+    /// offline. Returns whether it will; it may not when Steam hangs or runs
+    /// without its controls. Fails when Steam refuses because a game runs.
+    pub fn keep_offline_through_restart(&self) -> Result<bool, Error> {
         // Works under NoLAN too; the simulated network loss ends with the process.
-        client.eval("SteamClient.User.GoOffline(), true")?;
+        let asked = self
+            .connect()
+            .and_then(|mut client| client.eval("SteamClient.User.GoOffline(), true"));
+        if asked.is_err() {
+            return Ok(self.offline_mode_saved());
+        }
         if poll_until(REFUSAL_TIMEOUT, POLL, || self.offline_mode_saved()) {
-            Ok(())
+            Ok(true)
         } else {
             Err("Close the running game before restarting Steam offline.".into())
         }
@@ -129,18 +162,10 @@ impl OfflineSwitch {
     }
 
     /// Offline Mode is persisted in loginusers.vdf, which a restart reads.
-    fn offline_mode_saved(&self) -> bool {
+    pub fn offline_mode_saved(&self) -> bool {
         self.executable
             .parent()
-            .map(|folder| folder.join("config").join("loginusers.vdf"))
-            .and_then(|file| std::fs::read_to_string(file).ok())
-            .is_some_and(|text| {
-                text.lines().any(|line| {
-                    let parts: Vec<&str> =
-                        line.split('"').filter(|p| !p.trim().is_empty()).collect();
-                    parts == ["WantsOfflineMode", "1"]
-                })
-            })
+            .is_some_and(login_users::starts_offline)
     }
 
     fn wait_for_login(&self, online: bool) -> bool {
@@ -387,8 +412,40 @@ mod tests {
         let steam = FakeSteam::online(false);
         let controls = steam.controls(Some(0));
         controls.go_offline().unwrap();
-        controls.keep_offline_through_restart().unwrap();
+        assert!(controls.keep_offline_through_restart().unwrap());
         assert!(!steam.is_logged_on());
+    }
+
+    #[test]
+    fn a_failed_pause_undoes_offline_mode() {
+        let steam = FakeSteam::online(false);
+        let controls = OfflineSwitch::with_boundaries(
+            &steam.executable(),
+            steam.endpoint.clone(),
+            // Every login check fails, so going offline is never confirmed.
+            Box::new(|| Err("no answer".into())),
+            Box::new(|| Some(0)),
+        );
+        assert!(controls.go_offline().is_err());
+        assert!(!controls.offline_mode_saved());
+        assert!(steam.is_logged_on());
+    }
+
+    #[test]
+    fn an_unreachable_steam_is_reported_instead_of_blocking_its_restart() {
+        let steam = FakeSteam::online(false);
+        let unused = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = unused.local_addr().unwrap().to_string();
+        drop(unused);
+        let controls = OfflineSwitch::with_boundaries(
+            &steam.executable(),
+            endpoint,
+            Box::new(|| Ok(false)),
+            Box::new(|| Some(0)),
+        );
+        assert!(!controls.keep_offline_through_restart().unwrap());
+        steam.save_offline_mode(true);
+        assert!(controls.keep_offline_through_restart().unwrap());
     }
 
     #[test]
@@ -414,7 +471,7 @@ mod tests {
             Box::new(|| Ok(true)),
             Box::new(|| Some(0)),
         );
-        assert_eq!(controls.go_offline().unwrap_err().message(), UNAVAILABLE);
+        assert_eq!(controls.go_offline().unwrap_err().error.message(), UNAVAILABLE);
     }
 
     #[test]
@@ -438,7 +495,7 @@ mod tests {
             Box::new(|| Ok(true)),
             Box::new(|| Some(0)),
         );
-        let error = controls.go_offline().unwrap_err();
+        let error = controls.go_offline().unwrap_err().error;
         assert!(error.message().contains("Another app is using"), "{error}");
         assert!(error.message().contains(&endpoint), "{error}");
     }

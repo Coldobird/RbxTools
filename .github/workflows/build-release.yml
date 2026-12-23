@@ -3,11 +3,6 @@ name: Build and release RBX Tools
 on:
   workflow_dispatch:
     inputs:
-      tag:
-        description: Release tag (for example, v0.2.0)
-        required: true
-        default: v0.2.7
-        type: string
       benchmark_only:
         description: Build and test without publishing a GitHub Release
         required: false
@@ -20,24 +15,47 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
+# One run per commit: a newer push must not cancel an older version's release.
 concurrency:
-  group: windows-build-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: windows-build-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: false
 
+# Actions are pinned to commits, because a tag can be moved to other code.
 jobs:
-  build-release:
+  build:
     name: Build Windows release
     runs-on: windows-latest
     timeout-minutes: 45
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Determine release tag
+        # The updater compares the tag with the app's own version, so a tag
+        # that disagrees would offer every user the same update forever.
+        id: release
+        shell: pwsh
+        run: |
+          $version = (Get-Content -LiteralPath "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
+          $package = (Get-Content -LiteralPath "package.json" -Raw | ConvertFrom-Json).version
+          $crate = [regex]::Match((Get-Content -LiteralPath "src-tauri/Cargo.toml" -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
+          if ($version -notmatch '^\d+\.\d+\.\d+$' -or $package -ne $version -or $crate -ne $version) {
+            throw "The versions disagree: tauri.conf.json $version, package.json $package, Cargo.toml $crate."
+          }
+          if ($env:GITHUB_REF -like "refs/tags/*" -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME doesn't match the app's version $version."
+          }
+          "tag=v$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -47,7 +65,7 @@ jobs:
         run: rustup default stable
 
       - name: Restore Rust build cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri -> target
           shared-key: windows-desktop
@@ -71,68 +89,82 @@ jobs:
           New-Item -ItemType Directory -Force -Path release | Out-Null
           Copy-Item -LiteralPath "src-tauri/target/release/rbx-tools.exe" -Destination "release/RBX-Tools.exe"
 
-      - name: Determine release target
-        id: release
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BENCHMARK_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark_only || false }}
-        run: |
-          $version = (Get-Content -LiteralPath "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
-          if ($env:BENCHMARK_ONLY -eq "true") {
-            $tag = "v$version"
-            $publish = $false
-          } elseif ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch") {
-            $tag = "${{ inputs.tag }}"
-            $publish = $true
-          } elseif ($env:GITHUB_REF -like "refs/tags/v*") {
-            $tag = $env:GITHUB_REF_NAME
-            $publish = $true
-          } else {
-            $tag = "v$version"
-            $headers = @{
-              Accept = "application/vnd.github+json"
-              Authorization = "Bearer $env:GH_TOKEN"
-              "X-GitHub-Api-Version" = "2022-11-28"
-            }
-            $release = Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" -Headers $headers -SkipHttpErrorCheck
-            if ($release.StatusCode -eq 200) {
-              $publish = $false
-            } elseif ($release.StatusCode -eq 404) {
-              $publish = $true
-            } else {
-              throw "Release lookup failed with HTTP $($release.StatusCode)."
-            }
-          }
-          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "publish=$($publish.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-
       - name: Upload workflow artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: RBX-Tools-Windows-${{ github.run_number }}
           path: release/RBX-Tools.exe
           if-no-files-found: error
           compression-level: 1
+          overwrite: true
 
-      - name: Publish GitHub Release
-        if: steps.release.outputs.publish == 'true'
-        shell: pwsh
+  publish:
+    # Only this job may write to the repository, and it runs no project or
+    # dependency code: it uploads what the build job made.
+    name: Publish GitHub Release
+    needs: build
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.benchmark_only) && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-${{ needs.build.outputs.tag }}
+      cancel-in-progress: false
+
+    steps:
+      - name: Download portable executable
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: RBX-Tools-Windows-${{ github.run_number }}
+          path: release
+
+      - name: Publish a version that isn't released yet
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
         run: |
-          $files = @("release/RBX-Tools.exe")
-          $headers = @{
-            Accept = "application/vnd.github+json"
-            Authorization = "Bearer $env:GH_TOKEN"
-            "X-GitHub-Api-Version" = "2022-11-28"
+          set -euo pipefail
+          # The HTTP status of an API path; empty without an answer.
+          status_of() { { gh api --include "repos/$GH_REPO/$1" 2>/dev/null || true; } | sed -nE '1s/^HTTP[^ ]* ([0-9]{3}).*/\1/p'; }
+          # A tag that already exists must be for the commit built here.
+          require_own_tag() {
+            case "$(status_of "git/ref/tags/$TAG")" in
+              404) ;;
+              200)
+                tagged=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
+                if [ "$tagged" != "$GITHUB_SHA" ]; then
+                  echo "$TAG belongs to commit $tagged. Run this workflow on that tag." >&2
+                  exit 1
+                fi ;;
+              *) echo "Tag lookup failed." >&2; exit 1 ;;
+            esac
           }
-          $release = Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG" -Headers $headers -SkipHttpErrorCheck
-          if ($release.StatusCode -eq 200) {
-            gh release upload $env:RELEASE_TAG $files --repo $env:GITHUB_REPOSITORY --clobber
-          } elseif ($release.StatusCode -eq 404) {
-            gh release create $env:RELEASE_TAG $files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "RBX Tools $env:RELEASE_TAG" --generate-notes
-          } else {
-            throw "Release lookup failed with HTTP $($release.StatusCode)."
-          }
+          status=$(status_of "releases/tags/$TAG")
+          case "$status" in
+            404)
+              require_own_tag
+              # An older version that finishes late must not become the latest.
+              case "$(status_of releases/latest)" in
+                404) newest=$TAG ;;
+                200) newest=$(printf '%s\n' "$TAG" "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" | sort -V | tail -n 1) ;;
+                *) echo "Latest release lookup failed." >&2; exit 1 ;;
+              esac
+              latest=false
+              if [ "$newest" = "$TAG" ]; then latest=true; fi
+              gh release create "$TAG" release/RBX-Tools.exe --target "$GITHUB_SHA" --title "RBX Tools $TAG" --generate-notes --latest="$latest" ;;
+            200)
+              # A released executable is never replaced; a missing one is added.
+              assets=$(gh release view "$TAG" --json assets --jq '.assets[] | select(.name == "RBX-Tools.exe" and .state == "uploaded") | .name')
+              if [ -n "$assets" ]; then
+                echo "$TAG is already released."
+              else
+                require_own_tag
+                gh release upload "$TAG" release/RBX-Tools.exe --clobber
+              fi ;;
+            *)
+              echo "Release lookup failed with HTTP ${status:-no answer}." >&2
+              exit 1 ;;
+          esac

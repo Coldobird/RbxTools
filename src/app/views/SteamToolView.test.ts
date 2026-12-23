@@ -88,6 +88,12 @@ describe("network control", () => {
     });
   });
 
+  it("waits for a restart to finish", () => {
+    expect(new Situation().running("restart").view.canToggleNetwork).toBe(false);
+    expect(new Situation().running("network").view.canToggleNetwork).toBe(false);
+    expect(new Situation().view.canToggleNetwork).toBe(true);
+  });
+
   it("marks an unknown connection instead of guessing", () => {
     expect(new Situation().steam("connecting").view.networkIcon).toBe("unknown");
   });

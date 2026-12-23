@@ -1,10 +1,10 @@
 import { expect, it } from "vitest";
 import { RunningActions } from "./RunningActions";
 
-it("allows the Steam and network pair, rejects duplicate or exclusive actions", () => {
+it("allows a restart during a network change, rejects every other overlap", () => {
   expect(RunningActions.none.canStart("restart")).toBe(true);
   expect(RunningActions.of("network").canStart("restart")).toBe(true);
-  expect(RunningActions.of("restart").canStart("network")).toBe(true);
+  expect(RunningActions.of("restart").canStart("network")).toBe(false);
   expect(RunningActions.of("restart").canStart("restart")).toBe(false);
   expect(RunningActions.of("network").canStart("network")).toBe(false);
   for (const exclusive of ["path", "install-update", "check-update"] as const) {
