@@ -14,7 +14,7 @@ the next login waits for a refill. Reproduced: 12 rapid reconnects, then a 66 s 
 Steam runs with `-cef-enable-debugging` (RBX Tools' Restart Steam adds it). The first pause or restart
 from RBX Tools also creates an empty `.cef-enable-remote-debugging` file in Steam's folder, which
 does the same on every later start, however Steam is started. Opening RBX Tools alone doesn't. RBX Tools uses the
-loopback DevTools endpoint (`127.0.0.1:8080`, `SharedJSContext`) — see `src-tauri/src/steam/offline.rs`.
+loopback DevTools endpoint (`127.0.0.1:8080`, `SharedJSContext`) — see `crates/core/src/steam/offline.rs`.
 
 | Action | Control | Measured |
 | --- | --- | --- |

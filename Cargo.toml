@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+# The one app version; every crate shares it, and releases are named after it.
+[workspace.package]
+version = "0.3.0"
+
+[profile.release]
+# Smallest code: about 1 MB less than "s" for the same startup time.
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+
+# LoadShare encrypts every byte it moves; keep its cipher at full speed.
+[profile.release.package.chacha20]
+opt-level = 3
+
+[profile.release.package.poly1305]
+opt-level = 3
+
+# The same for debug builds, whose tests move hundreds of MB. rbx-core holds the
+# cipher's generic code; without these, transfers run six times slower.
+[profile.dev.package.rbx-core]
+opt-level = 3
+
+[profile.dev.package.chacha20]
+opt-level = 3
+
+[profile.dev.package.poly1305]
+opt-level = 3

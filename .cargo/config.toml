@@ -1,0 +1,3 @@
+[alias]
+# Measures whether icons and text look centred, by the pixels they draw.
+test-ui = "run -p rbx-desktop --features screenshot -- --check-alignment"

@@ -1,14 +1,3 @@
-node_modules/
-dist/
-target-reconnect/
-src-tauri/target/
-src-tauri/gen/
-*.tsbuildinfo
+/target/
+/release/
 .DS_Store
-artifacts/test-results/
-test-results/
-playwright-report/
-src-tauri/icons/
-release/
-checks/*.exe
-checks/*.pdb
