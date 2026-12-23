@@ -30,7 +30,7 @@ fn main() -> Result<(), Error> {
     println!("initial online in {:.1}s", started.elapsed().as_secs_f64());
     for cycle in 1..=cycles {
         let t = Instant::now();
-        switch.go_offline()?;
+        switch.go_offline().map_err(|failure| failure.error)?;
         println!(
             "cycle {cycle}: offline confirmed in {:.1}s",
             t.elapsed().as_secs_f64()
