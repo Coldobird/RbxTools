@@ -1,6 +1,7 @@
 # Release policy
 
 - The user's word “commit” always includes committing and pushing to `origin/main`; bump the application patch version unless they specify another version.
+- A push that only touches documentation, `output/`, `src-tauri/examples/` or the UI tests doesn't build the app, and one that only touches Rust sources doesn't run the browser UI tests. The local checks above still apply.
 - Every commit request must run `npm run test:ui` before committing. Fix any failures and rerun until it passes; do not weaken the alignment assertions or tolerance.
 - Every new application version must automatically create a GitHub Release when its first `main` build completes.
 - The release tag is `v` followed by the version in `src-tauri/tauri.conf.json`.

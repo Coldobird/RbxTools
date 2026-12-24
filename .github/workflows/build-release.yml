@@ -13,6 +13,15 @@ on:
       - main
     tags:
       - "v*"
+    # Nothing here reaches the app or its native and frontend tests. Tags always build.
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "output/**"
+      - "src-tauri/examples/**"
+      - "tests/ui/**"
+      - "playwright.config.ts"
+      - ".github/workflows/ui-alignment.yml"
 
 permissions:
   contents: read
