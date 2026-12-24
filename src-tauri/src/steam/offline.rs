@@ -18,8 +18,10 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use windows_sys::Win32::System::Registry::HKEY_CURRENT_USER;
 
 const STEAM_ENDPOINT: &str = "127.0.0.1:8080";
-const CONFIRM_TIMEOUT: Duration = Duration::from_secs(15);
-const REFUSAL_TIMEOUT: Duration = Duration::from_secs(3);
+const TIMEOUTS: Timeouts = Timeouts {
+    confirm: Duration::from_secs(15),
+    refusal: Duration::from_secs(3),
+};
 const POLL: Duration = Duration::from_millis(50);
 
 /// A pause that didn't work.
@@ -30,6 +32,15 @@ pub struct PauseFailure {
     pub is_stuck: bool,
 }
 
+/// How long to wait for Steam to act.
+#[derive(Clone, Copy)]
+struct Timeouts {
+    /// For its login to follow a change.
+    confirm: Duration,
+    /// For it to save Offline Mode, before it counts as refused.
+    refusal: Duration,
+}
+
 type Probe<T> = Box<dyn Fn() -> T + Send + Sync>;
 
 /// Takes one Steam installation offline and back online.
@@ -38,6 +49,7 @@ pub struct OfflineSwitch {
     endpoint: String,
     logged_on: Probe<Result<bool, Error>>,
     running_app: Probe<Option<u32>>,
+    timeouts: Timeouts,
 }
 
 impl OfflineSwitch {
@@ -51,6 +63,7 @@ impl OfflineSwitch {
             running_app: Box::new(|| {
                 Registry::dword(HKEY_CURRENT_USER, r"Software\Valve\Steam", "RunningAppID")
             }),
+            timeouts: TIMEOUTS,
         }
     }
 
@@ -61,12 +74,14 @@ impl OfflineSwitch {
         endpoint: String,
         logged_on: Probe<Result<bool, Error>>,
         running_app: Probe<Option<u32>>,
+        timeouts: Timeouts,
     ) -> Self {
         Self {
             executable: executable.to_path_buf(),
             endpoint,
             logged_on,
             running_app,
+            timeouts,
         }
     }
 
@@ -97,7 +112,7 @@ impl OfflineSwitch {
         if !self.game_running(client)? {
             client.eval("SteamClient.User.GoOffline(), true")?;
             // Steam saves Offline Mode at once unless it refused (a game started).
-            if poll_until(REFUSAL_TIMEOUT, POLL, || self.offline_mode_saved())
+            if poll_until(self.timeouts.refusal, POLL, || self.offline_mode_saved())
                 && self.wait_for_login(false)
             {
                 return Ok(());
@@ -121,7 +136,7 @@ impl OfflineSwitch {
         if asked.is_err() {
             return Ok(self.offline_mode_saved());
         }
-        if poll_until(REFUSAL_TIMEOUT, POLL, || self.offline_mode_saved()) {
+        if poll_until(self.timeouts.refusal, POLL, || self.offline_mode_saved()) {
             Ok(true)
         } else {
             Err("Close the running game before restarting Steam offline.".into())
@@ -169,7 +184,7 @@ impl OfflineSwitch {
     }
 
     fn wait_for_login(&self, online: bool) -> bool {
-        poll_until(CONFIRM_TIMEOUT, POLL, || (self.logged_on)() == Ok(online))
+        poll_until(self.timeouts.confirm, POLL, || (self.logged_on)() == Ok(online))
     }
 }
 
@@ -185,6 +200,12 @@ mod tests {
         sync::{Arc, Mutex},
     };
     use std::{thread, time::Instant};
+
+    /// The stand-in saves Offline Mode before it answers, so a refusal shows at once.
+    const FAKE_STEAM_TIMEOUTS: Timeouts = Timeouts {
+        refusal: Duration::from_millis(200),
+        ..TIMEOUTS
+    };
 
     /// What the stand-in Steam client currently believes.
     struct ClientState {
@@ -260,6 +281,7 @@ mod tests {
                 self.endpoint.clone(),
                 Box::new(move || Ok(state.lock().unwrap().logged_on)),
                 Box::new(move || registry_app),
+                FAKE_STEAM_TIMEOUTS,
             )
         }
 
@@ -390,7 +412,7 @@ mod tests {
         assert!(steam.ran("net_fake_state NoLAN"));
         assert!(!steam.is_logged_on());
         assert!(
-            started.elapsed() < CONFIRM_TIMEOUT,
+            started.elapsed() < FAKE_STEAM_TIMEOUTS.confirm,
             "fallback must not wait for the full timeout"
         );
     }
@@ -425,6 +447,10 @@ mod tests {
             // Every login check fails, so going offline is never confirmed.
             Box::new(|| Err("no answer".into())),
             Box::new(|| Some(0)),
+            Timeouts {
+                confirm: Duration::from_millis(500),
+                ..FAKE_STEAM_TIMEOUTS
+            },
         );
         assert!(controls.go_offline().is_err());
         assert!(!controls.offline_mode_saved());
@@ -442,6 +468,7 @@ mod tests {
             endpoint,
             Box::new(|| Ok(false)),
             Box::new(|| Some(0)),
+            FAKE_STEAM_TIMEOUTS,
         );
         assert!(!controls.keep_offline_through_restart().unwrap());
         steam.save_offline_mode(true);
@@ -470,6 +497,7 @@ mod tests {
             endpoint,
             Box::new(|| Ok(true)),
             Box::new(|| Some(0)),
+            FAKE_STEAM_TIMEOUTS,
         );
         assert_eq!(controls.go_offline().unwrap_err().error.message(), UNAVAILABLE);
     }
@@ -494,6 +522,7 @@ mod tests {
             endpoint.clone(),
             Box::new(|| Ok(true)),
             Box::new(|| Some(0)),
+            FAKE_STEAM_TIMEOUTS,
         );
         let error = controls.go_offline().unwrap_err().error;
         assert!(error.message().contains("Another app is using"), "{error}");

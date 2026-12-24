@@ -18,17 +18,19 @@ const STABLE_FOR: Duration = Duration::from_secs(2);
 pub struct SteamRestarter<L: Launcher = ExplorerLauncher> {
     steam: SteamExecutable,
     launcher: L,
+    shutdown_deadline: Duration,
 }
 
 impl SteamRestarter {
     pub fn new(steam: SteamExecutable) -> Self {
-        Self::with_launcher(steam, ExplorerLauncher)
+        Self::with_launcher(steam, ExplorerLauncher, SHUTDOWN_DEADLINE)
     }
 }
 
 impl<L: Launcher> SteamRestarter<L> {
-    pub fn with_launcher(steam: SteamExecutable, launcher: L) -> Self {
-        Self { steam, launcher }
+    /// Gives Steam `shutdown_deadline` to close before a graceful restart gives up.
+    pub fn with_launcher(steam: SteamExecutable, launcher: L, shutdown_deadline: Duration) -> Self {
+        Self { steam, launcher, shutdown_deadline }
     }
 
     /// Restarts Steam, or starts it when closed, and waits for its UI.
@@ -53,7 +55,7 @@ impl<L: Launcher> SteamRestarter<L> {
 
     fn shut_down(&self, processes: &SteamProcesses) -> Result<(), Error> {
         self.launcher.launch(self.steam.path(), &["-shutdown"])?;
-        let closed = try_poll_until(SHUTDOWN_DEADLINE, Duration::from_millis(250), || {
+        let closed = try_poll_until(self.shutdown_deadline, Duration::from_millis(250), || {
             Ok(!processes.is_running()?)
         })?;
         if closed {
@@ -100,6 +102,9 @@ mod tests {
         path::{Path, PathBuf},
         process::{Child, Command, Stdio},
     };
+
+    /// Short, so the suite doesn't sit through the real one.
+    const TEST_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(2);
 
     /// A stand-in `steam.exe` that ignores shutdown requests. It is this test
     /// binary, copied and re-run as [`restart_fixture`].
@@ -186,14 +191,21 @@ mod tests {
         assert_eq!(fixture_pids.len(), 1, "expected only the owned fixture");
 
         let loading_ui_called = Cell::new(false);
-        let started = Instant::now();
-        let result = SteamRestarter::with_launcher(steam.executable.clone(), shutdown_only)
+        // Starting the request's process takes seconds on a busy computer, and
+        // isn't part of the wait.
+        let requested = Cell::new(None);
+        let request_shutdown = |path: &Path, arguments: &[&str]| {
+            let launched = shutdown_only(path, arguments);
+            requested.set(Some(Instant::now()));
+            launched
+        };
+        let result = SteamRestarter::with_launcher(steam.executable.clone(), request_shutdown, TEST_SHUTDOWN_DEADLINE)
             .restart(false, || loading_ui_called.set(true));
-        let elapsed = started.elapsed();
+        let elapsed = requested.get().expect("no shutdown was requested").elapsed();
 
         assert_eq!(result.unwrap_err(), Error::steam_still_running());
         assert!(
-            (SHUTDOWN_DEADLINE - Duration::from_secs(1)..=SHUTDOWN_DEADLINE + Duration::from_secs(4))
+            (TEST_SHUTDOWN_DEADLINE..=TEST_SHUTDOWN_DEADLINE + Duration::from_secs(4))
                 .contains(&elapsed),
             "expected the graceful-shutdown deadline, got {elapsed:?}"
         );
@@ -224,7 +236,7 @@ mod tests {
                 ));
                 // Stop right after the final launch is intercepted: no Steam starts and no UI wait runs.
                 Err(Error::from("final launch intercepted"))
-            })
+            }, SHUTDOWN_DEADLINE)
             .restart(false, || {
                 panic!("loading UI callback must not run when launch is intercepted")
             });
