@@ -54,11 +54,17 @@ jobs:
           }
           "tag=v$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
+      - name: Fingerprint npm dependencies
+        # The lockfile also names the app's version, so its own hash changes with every release.
+        shell: bash
+        run: node -e 'const lock = JSON.parse(require("fs").readFileSync("package-lock.json", "utf8")); delete lock.version; delete lock.packages[""].version; require("fs").writeFileSync("npm-dependencies.json", JSON.stringify(lock))'
+
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: npm-dependencies.json
 
       - name: Set up Rust
         shell: pwsh
