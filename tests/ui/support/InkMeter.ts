@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type CDPSession, type Locator, type Page } from "@playwright/test";
 import { PNG } from "pngjs";
 
 export interface Box {
@@ -24,6 +24,8 @@ const INK_THRESHOLD = 24;
  * hidden. This measures glyph and icon pixels, not CSS boxes.
  */
 export class InkMeter {
+  private session: Promise<CDPSession> | undefined;
+
   constructor(private readonly page: Page) {}
 
   /** The bounding box of an element's CSS layout. */
@@ -42,14 +44,16 @@ export class InkMeter {
     await expect(locator).toBeVisible();
     // Measure in the middle of the window: below the fold, or under the
     // floating test view badge, an element shows no ink.
-    await locator.evaluate(element => element.scrollIntoView({ block: "center", inline: "nearest" }));
-    const rect = await InkMeter.box(locator);
-    const clip = await locator.evaluate(element => {
-      const parent = element.parentElement ?? element;
-      const { x, y, right, bottom } = parent.getBoundingClientRect();
-      const left = Math.floor(x);
-      const top = Math.floor(y);
-      return { x: left, y: top, width: Math.ceil(right) - left, height: Math.ceil(bottom) - top };
+    const { rect, clip } = await locator.evaluate(element => {
+      element.scrollIntoView({ block: "center", inline: "nearest" });
+      const { x, y, width, height } = element.getBoundingClientRect();
+      const parent = (element.parentElement ?? element).getBoundingClientRect();
+      const left = Math.floor(parent.x);
+      const top = Math.floor(parent.y);
+      return {
+        rect: { x, y, width, height },
+        clip: { x: left, y: top, width: Math.ceil(parent.right) - left, height: Math.ceil(parent.bottom) - top },
+      };
     });
     const visible = await this.capture(clip);
     try {
@@ -61,7 +65,15 @@ export class InkMeter {
   }
 
   private async capture(clip: Box): Promise<PNG> {
-    return PNG.sync.read(await this.page.screenshot({ clip, animations: "disabled", caret: "hide" }));
+    if (!process.env.FAST_INK) return PNG.sync.read(await this.page.screenshot({ clip, animations: "disabled", caret: "hide" }));
+    this.session ??= this.page.context().newCDPSession(this.page);
+    const cdp = await this.session;
+    const scroll = await this.page.evaluate(() => ({ x: scrollX, y: scrollY }));
+    const { data } = await cdp.send("Page.captureScreenshot", {
+      format: "png", optimizeForSpeed: true,
+      clip: { x: clip.x + scroll.x, y: clip.y + scroll.y, width: clip.width, height: clip.height, scale: 1 },
+    });
+    return PNG.sync.read(Buffer.from(data, "base64"));
   }
 
   private static difference(visible: PNG, hidden: PNG, clip: Box, rect: Box): InkMeasurement {

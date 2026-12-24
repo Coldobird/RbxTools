@@ -1,0 +1,33 @@
+name: UI suite benchmark
+on:
+  push:
+    branches: ["bench--ui-suite"]
+permissions:
+  contents: read
+jobs:
+  bench:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund && npx playwright install chromium
+      - shell: bash
+        run: |
+          run() { name=$1; shift; s=$(date +%s); env "$@" > out.txt 2>&1; rc=$?; echo "RESULT $name $(( $(date +%s)-s ))s rc=$rc $(grep -E '^ +[0-9]+ (passed|failed)' out.txt | tr '\n' ' ') $(grep -oE 'centered at 1212px in classic mode \([0-9.a-z]+\)' out.txt)"; grep -E "Alignment at" out.txt | sort | md5sum; }
+          nproc
+          for i in 1 2; do
+            run base npx playwright test
+            run notrace npx playwright test --trace off
+            run cores npx playwright test --workers 100%
+            run cdp FAST_INK=1 npx playwright test
+            run all FAST_INK=1 npx playwright test --trace off --workers 100%
+          done
