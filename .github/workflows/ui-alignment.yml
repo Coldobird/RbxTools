@@ -2,8 +2,23 @@ name: UI alignment tests
 
 on:
   pull_request:
+    # Neither the browser UI nor its tests use these.
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "output/**"
+      - "src-tauri/src/**"
+      - "src-tauri/examples/**"
+      - ".github/workflows/build-release.yml"
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "output/**"
+      - "src-tauri/src/**"
+      - "src-tauri/examples/**"
+      - ".github/workflows/build-release.yml"
 
 permissions:
   contents: read
