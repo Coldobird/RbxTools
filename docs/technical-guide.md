@@ -96,9 +96,15 @@ To build only the portable executable:
 npm run desktop:build:portable
 ```
 
-This creates `src-tauri/target/release/rbx-tools.exe` without packaging an installer or publishing to OneDrive. GitHub Actions uses this command and uploads only `RBX-Tools.exe` to its workflow artifact and GitHub Release. New versions still receive an automatic release on their first successful `main` build; ordinary commits upload an artifact without creating another release. The build fails if the versions in `tauri.conf.json`, `package.json` and `Cargo.toml` disagree, or if a pushed tag isn't `v` plus that version. Building runs with read-only access; a separate job that runs no project code publishes, and never replaces a released executable.
+This creates `src-tauri/target/release/rbx-tools.exe` without packaging an installer or publishing to OneDrive. GitHub Actions also packages the installer and uploads both to its workflow artifact, but only `RBX-Tools.exe` to the GitHub Release. New versions still receive an automatic release on their first successful `main` build; ordinary commits upload an artifact without creating another release. The build fails if the versions in `tauri.conf.json`, `package.json` and `Cargo.toml` disagree, or if a pushed tag isn't `v` plus that version. Building runs with read-only access; a separate job that runs no project code publishes, and never replaces a released executable.
 
-To also build an installer and publish the local build files to OneDrive:
+To publish the executable and installer Actions built for the checked-out commit to OneDrive, without building anything locally (needs the GitHub CLI, signed in):
+
+```powershell
+npm run publish:onedrive
+```
+
+To build both locally and publish those instead:
 
 ```powershell
 npm run desktop:build

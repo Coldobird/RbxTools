@@ -76,24 +76,28 @@ jobs:
       - name: Test frontend
         run: npm test
 
-      - name: Build Windows portable executable
-        run: npm run desktop:build:portable
+      - name: Build Windows executable and installer
+        run: npm run desktop:build
 
       - name: Test native code
         # Reuse Tauri's release dependencies and embedded frontend before publishing.
         run: cargo test --release --manifest-path src-tauri/Cargo.toml --lib --features tauri/custom-protocol
 
-      - name: Collect portable executable
+      - name: Collect executable and installer
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path release | Out-Null
           Copy-Item -LiteralPath "src-tauri/target/release/rbx-tools.exe" -Destination "release/RBX-Tools.exe"
+          $installer = @(Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter "*_$("${{ steps.release.outputs.tag }}".TrimStart("v"))_*-setup.exe" -File)
+          if ($installer.Count -ne 1) { throw "Expected one installer, found $($installer.Count)." }
+          Copy-Item -LiteralPath $installer[0].FullName -Destination release
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: RBX-Tools-Windows-${{ github.run_number }}
-          path: release/RBX-Tools.exe
+          # The installer is only for the shared OneDrive folder; see scripts/publish-ci-build.ps1.
+          path: release/*.exe
           if-no-files-found: error
           compression-level: 1
           overwrite: true
@@ -113,7 +117,7 @@ jobs:
       cancel-in-progress: false
 
     steps:
-      - name: Download portable executable
+      - name: Download executable
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: RBX-Tools-Windows-${{ github.run_number }}

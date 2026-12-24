@@ -5,11 +5,11 @@
 - Every new application version must automatically create a GitHub Release when its first `main` build completes.
 - The release tag is `v` followed by the version in `src-tauri/tauri.conf.json`.
 - Ordinary commits that do not change to an unreleased version still build and upload an Actions artifact, but do not create another release.
-- Whenever the application version is bumped, build it locally and publish the matching executable, NSIS installer, and `latest.json` to the shared OneDrive Builds folder for shared local distribution. The in-app updater uses the portable executable and SHA-256 digest from GitHub Releases. Verify that the OneDrive manifest names the new version and installer. If OneDrive is unavailable, report that the publish is incomplete.
+- Whenever the application version is bumped, publish the matching executable, NSIS installer, and `latest.json` to the shared OneDrive Builds folder for shared local distribution. Don't build them again locally: once the `main` build of the commit succeeds, run `npm run publish:onedrive`, which takes the files that build made. Only if Actions is unavailable, build and publish them locally with `npm run desktop:build`. The in-app updater uses the portable executable and SHA-256 digest from GitHub Releases. Verify that the OneDrive manifest names the new version and installer. If OneDrive is unavailable, report that the publish is incomplete.
 
 # Commit delegation
 
-- For explicit user requests to commit, delegate the complete release policy above to a GPT-6 Luna sub-agent (`gpt-6-luna`) with high reasoning, using a compact handoff. The sub-agent owns the version bump, checks, local build, OneDrive publish and manifest verification, commit, push, and GitHub Release verification; the main chat keeps its current model and reports the result.
+- For explicit user requests to commit, delegate the complete release policy above to a GPT-6 Luna sub-agent (`gpt-6-luna`) with high reasoning, using a compact handoff. The sub-agent owns the version bump, checks, OneDrive publish and manifest verification, commit, push, and GitHub Release verification; the main chat keeps its current model and reports the result.
 - Respect any model override the user specifies. The commit sub-agent must not delegate or recursively hand off the commit work.
 - Delegate only for explicit commit requests. If delegation is unavailable, disclose that limitation rather than silently changing the main chat's model.
 
