@@ -13,5 +13,5 @@ export interface AppEnvironment {
   readonly desktop: Desktop;
   readonly testView: TestViewSwitch;
   readonly timings: Pick<Timings, "markOnce">;
-  readonly visibility: Pick<PageVisibility, "isHidden" | "onVisible">;
+  readonly visibility: Pick<PageVisibility, "isHidden" | "isFocused" | "onVisible" | "onFocused">;
 }

@@ -4,22 +4,29 @@ export interface StatusPollerOptions {
   read: () => Promise<SteamStatus>;
   /** False while an action runs or the window is hidden. */
   canPoll: () => boolean;
+  /** True while nobody uses the window, which makes readings rarer. */
+  isIdle: () => boolean;
   /** Bumped by every action, so readings that started before it are dropped. */
   generation: () => number;
   onStatus: (status: SteamStatus) => void;
   onError: (error: unknown) => void;
 }
 
+/** Every reading starts a helper process, which costs a game CPU time. */
+const INTERVAL_MS = 3_000;
+const IDLE_INTERVAL_MS = 10_000;
+
 /**
- * Reads Steam's status on an interval. The next read is scheduled only after
- * the previous one settles, so slow native calls never pile up.
+ * Reads Steam's status on an interval, a longer one while the window is idle.
+ * The next read is scheduled only after the previous one settles, so slow
+ * native calls never pile up.
  */
 export class StatusPoller {
   private active = false;
   private pending = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(private readonly options: StatusPollerOptions, private readonly interval = 3000) {}
+  constructor(private readonly options: StatusPollerOptions) {}
 
   /** Reads now, then keeps reading every interval until stopped. */
   start(): void {
@@ -55,6 +62,8 @@ export class StatusPoller {
   }
 
   private scheduleNext(): void {
-    if (this.active) this.timer = setTimeout(() => void this.refresh(), this.interval);
+    if (!this.active) return;
+    const interval = this.options.isIdle() ? IDLE_INTERVAL_MS : INTERVAL_MS;
+    this.timer = setTimeout(() => void this.refresh(), interval);
   }
 }

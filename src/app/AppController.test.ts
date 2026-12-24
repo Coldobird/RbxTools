@@ -61,9 +61,26 @@ class FakeDesktop implements Desktop {
   }
 }
 
-/** A window that is always visible. */
+/** A window that is always visible, and focused until the user leaves it. */
 class VisibleWindow implements PageVisibility {
   readonly isHidden = false;
+  isFocused = true;
+  private readonly focusListeners = new Set<() => void>();
+
+  leave(): void {
+    this.isFocused = false;
+  }
+
+  focus(): void {
+    this.isFocused = true;
+    for (const listener of this.focusListeners) listener();
+  }
+
+  onFocused(listener: () => void): () => void {
+    this.focusListeners.add(listener);
+    return () => this.focusListeners.delete(listener);
+  }
+
   onVisible(): () => void {
     return () => {};
   }
@@ -74,6 +91,7 @@ class Harness {
   readonly testMode: TestViewMode;
   readonly desktop: FakeDesktop;
   readonly controller: AppController;
+  readonly window = new VisibleWindow();
 
   constructor(testView = false) {
     this.testMode = new TestViewMode(testView);
@@ -82,7 +100,7 @@ class Harness {
       desktop: this.desktop,
       testView: this.testMode,
       timings: new Timings(),
-      visibility: new VisibleWindow(),
+      visibility: this.window,
     });
   }
 
@@ -162,6 +180,24 @@ describe("live desktop", () => {
     expect(app.steamTool.networkLabel).toBe("Restoring connection…");
     app.desktop.steam = { ...app.desktop.steam, steamOnline: true };
     await app.wait(3000);
+    expect(app.steamTool.networkLabel).toBe("Steam online");
+    app.controller.stop();
+  });
+
+  it("reads the status less often while another window is in use, and at once on return", async () => {
+    const app = new Harness();
+    app.controller.start();
+    await app.wait();
+    app.window.leave();
+    await app.wait(3000);
+    app.desktop.steam = { ...app.desktop.steam, steamOnline: false };
+    await app.wait(9000);
+    expect(app.steamTool.networkLabel).toBe("Steam online");
+    await app.wait(1000);
+    expect(app.steamTool.networkLabel).not.toBe("Steam online");
+    app.desktop.steam = { ...app.desktop.steam, steamOnline: true };
+    app.window.focus();
+    await app.wait();
     expect(app.steamTool.networkLabel).toBe("Steam online");
     app.controller.stop();
   });

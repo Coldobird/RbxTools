@@ -16,6 +16,7 @@ class PollerHarness {
     this.poller = new StatusPoller({
       read,
       canPoll: () => !this.busy,
+      isIdle: () => false,
       generation: () => this.generation,
       onStatus: this.onStatus,
       onError: this.onError,
