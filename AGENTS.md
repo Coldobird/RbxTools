@@ -38,3 +38,14 @@
 - Delegate monitoring of long-running tests and processes to a GPT-6 Luna sub-agent (`gpt-6-luna`) with high reasoning, using a compact handoff with the process, expected duration, evidence paths, and cleanup requirements.
 - After monitoring completes, continue the main work and report the results with GPT-6.1 Sol (`gpt-6.1-sol`). When the main chat already uses GPT-6.1 Sol, keep that model while Luna handles monitoring.
 - Respect any later model override from the user. If the requested delegation is unavailable, disclose the limitation.
+
+# Compute use
+
+Builds and tests are what slow this computer down, so spend them where they tell you something. This never replaces a check another section requires.
+
+- While iterating, run the tests of the code you're changing (`cargo test --manifest-path src-tauri/Cargo.toml --lib fast_send`, `npx vitest run src/app`). Run the full suites once the change is finished, and again after any later fix.
+- To repeat a test, for a flaky failure or a timing question, build once with `cargo test --lib --no-run` and rerun the executable it prints. Every edit to the Rust sources costs a rebuild of the whole crate, so batch related edits before testing.
+- Use `cargo check` to see whether code compiles, and a debug build to try something in the app. Make a release build (`desktop:build`, `desktop:build:portable`) only for an executable someone will receive: its link-time optimization uses every core for minutes.
+- One Rust build at a time on this computer. Reviewers and other sub-agents read the code and the results they're given; one that must build runs alone, with `CARGO_BUILD_JOBS` at half the logical processors if anything else is running.
+- Don't copy the repository elsewhere to build it: a new folder compiles every dependency again and adds gigabytes. If you need a worktree with its own build, delete its `target` folder when you're done.
+- When `src-tauri/target` passes about 10 GB, tell the user; `cargo clean` in `src-tauri` is safe, and the next build takes a few minutes longer.
