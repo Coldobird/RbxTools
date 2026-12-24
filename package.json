@@ -13,6 +13,7 @@
     "desktop:build": "npm run icons && tauri build",
     "desktop:build:portable": "npm run icons && tauri build --no-bundle",
     "postdesktop:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/copy-builds-to-onedrive.ps1",
+    "publish:onedrive": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-ci-build.ps1",
     "test": "vitest run && node --test scripts/check-build-cache.mjs",
     "test:ui": "playwright test"
   },
