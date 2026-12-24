@@ -16,13 +16,15 @@ export interface StatusMonitorHost {
 }
 
 /**
- * Keeps the live Steam status current while the window is visible. Missing
- * readings keep the last confirmed connection for the grace period.
+ * Keeps the live Steam status current while the window is visible, reading it
+ * less often while another window has the focus. Missing readings keep the last
+ * confirmed connection for the grace period.
  */
 export class StatusMonitor {
   private readonly grace = new ConnectionGrace();
   private readonly poller: StatusPoller;
   private stopWatchingVisibility = (): void => {};
+  private stopWatchingFocus = (): void => {};
 
   constructor(
     private readonly environment: Pick<AppEnvironment, "desktop" | "visibility" | "timings">,
@@ -32,6 +34,7 @@ export class StatusMonitor {
     this.poller = new StatusPoller({
       read: () => desktop.readStatus(),
       canPoll: () => !host.isBusy() && !visibility.isHidden,
+      isIdle: () => !visibility.isFocused,
       generation: () => host.statusGeneration(),
       onStatus: next => this.applyReading(next),
       onError: error => this.applyFailure(error),
@@ -40,12 +43,14 @@ export class StatusMonitor {
 
   start(): void {
     this.stopWatchingVisibility = this.environment.visibility.onVisible(() => this.resume());
+    this.stopWatchingFocus = this.environment.visibility.onFocused(() => void this.poller.refresh());
     this.poller.start();
   }
 
   stop(): void {
     this.poller.stop();
     this.stopWatchingVisibility();
+    this.stopWatchingFocus();
   }
 
   private applyReading(next: SteamStatus): void {
