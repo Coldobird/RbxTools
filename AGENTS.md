@@ -13,6 +13,13 @@
 - Respect any model override the user specifies. The commit sub-agent must not delegate or recursively hand off the commit work.
 - Delegate only for explicit commit requests. If delegation is unavailable, disclose that limitation rather than silently changing the main chat's model.
 
+# Waiting
+
+- Start anything that takes over 30 seconds (Rust builds, `npm run test:ui`, `gh run watch`) in the background and keep working. Its completion notice arrives by itself, so don't `sleep` and look again.
+- Wait for GitHub Actions with one `gh run watch <id> --exit-status` or PR watch per run, not repeated `gh run list` calls.
+- Run checks that don't compete at the same time: `npx tsc -b`, `npm test` and `cargo test` can overlap. Run `npm run test:ui` without a Rust build beside it, because its 30-second limits expire on a starved computer.
+- Tests don't sit through production timeouts. Pass the timeout in, as `SteamRestarter::with_launcher` does with its launcher, and give the test a short one.
+
 # Visual direction
 
 - Before building or restyling any screen, read `docs/design-system.md` and follow its colors, type sizes, spacing and component specs. Update that file when you add a new shared value or component.
